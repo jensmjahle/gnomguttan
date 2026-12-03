@@ -1690,3 +1690,56 @@
   .olbors > .ol-tabs > button { flex-direction: column; gap: 3px; min-height: 48px; }
   .olbors > .ol-tabs .ol-tab-icon { width: 16px; height: 16px; }
 }
+
+/* Mobile market cards keep the price, range and purchase action on one row. */
+.olbors .ol-gauge-hour, .olbors .ol-price-gauge { display: none; }
+@media (max-width: 639px) {
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center; gap: 6px; padding: 6px 8px;
+  }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-market-variable {
+    grid-template-columns: minmax(0, 1fr) auto minmax(52px, 58px) auto;
+  }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-market-variable > .ol-actions { grid-column: 4; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer > .ol-range,
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer > .ol-fixed-price { display: none; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-price { font-size: 1rem; line-height: 1.14; white-space: nowrap; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-price small { display: block; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-gauge-hour { display: block; margin-top: 3px; color: var(--text-secondary); font-size: .6rem; font-weight: 500; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-price-gauge { display: grid; grid-column: 3; grid-row: 1; align-items: center; align-self: center; color: var(--text-primary); }
+  .olbors .ol-price-gauge svg { display: block; width: 100%; }
+  .olbors .ol-price-gauge-bounds { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 3px; font-size: .57rem; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-buy-button { padding-inline: 5px; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer h2 { font-size: .85rem; overflow-wrap: anywhere; }
+}
+@media (max-width: 355px) {
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer-heading { padding-left: 0; min-height: 0; }
+  .olbors:not(.ol-kiosk) .ol-market-grid .ol-beer-heading > .ol-mobile-beer-image { display: none; }
+}
+
+.olbors .ol-gauge-hour .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 639px) {
+  /* A size change must not be mistaken for the user scrolling in the other direction. */
+  .olbors:not(.ol-kiosk):has(> .ol-tabs) { overflow-anchor: none; }
+  .olbors:not(.ol-kiosk) > .ol-tabs > button { min-height: 52px; transition: min-height 180ms ease, gap 180ms ease; }
+  .olbors > .ol-tabs .ol-tab-label {
+    display: block; max-width: 100%; block-size: 1.3em; overflow: hidden; line-height: 1.15;
+    opacity: 1; transform: translateY(0);
+    transition: block-size 180ms ease, opacity 150ms ease, transform 180ms ease;
+  }
+  .olbors:not(.ol-kiosk) > .ol-tabs[data-compact] > button { min-height: 44px; gap: 0; }
+  .olbors > .ol-tabs[data-compact] .ol-tab-label { block-size: 0; opacity: 0; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .olbors:not(.ol-kiosk) > .ol-tabs > button, .olbors > .ol-tabs .ol-tab-label { transition: none; }
+}
+
+@media (max-width: 639px) {
+  .olbors:not(.ol-kiosk) > .ol-header:has(.ol-market-status) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: center; }
+  .olbors:not(.ol-kiosk) > .ol-header:has(.ol-event-image:not([hidden])) { grid-template-columns: auto minmax(0, 1fr); }
+  .olbors:not(.ol-kiosk) .ol-event-image { width: 58px; height: 58px; border-radius: 10px; }
+  .olbors:not(.ol-kiosk) .ol-market-status { margin: 4px 0; gap: 8px; flex-wrap: wrap; }
+  .olbors:not(.ol-kiosk) .ol-header-buttons { grid-column: 1 / -1; margin-left: 0; }
+  .olbors:not(.ol-kiosk) .ol-header-buttons:empty { display: none; }
+}

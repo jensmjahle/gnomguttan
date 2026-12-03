@@ -9,6 +9,7 @@ import { BeerImagePicker, defaultBeerIcon } from "@/components/olbors/BeerImageP
 import { HouseSummary, PricingControls, type PricingSettings, type House } from "@/components/olbors/PricingControls";
 import { MarketEventBanner, MarketEventControls, type MarketEvent, type MarketSettings } from "@/components/olbors/MarketEvents";
 import { useAuthStore } from "@/store/authStore";
+import { MobileHourlyChange, PriceGauge } from "@/components/olbors/PriceGauge";
 import "./OlborsPage.css";
 import {
   BeerDetails,
@@ -252,9 +253,19 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
     const area = scrollArea.current;
     const nav = stickyNav.current;
     if (!hasStickyNav || !area || !nav) return;
+    let lastDirectionY = area.scrollTop;
+    let compact = false;
     const update = () => {
+      const y = area.scrollTop;
       const top = area.getBoundingClientRect().top + area.clientTop;
-      nav.toggleAttribute("data-pinned", area.scrollTop > 0 && nav.getBoundingClientRect().top <= top + 0.5);
+      const pinned = y > 0 && nav.getBoundingClientRect().top <= top + 0.5;
+      const distance = y - lastDirectionY;
+      if (!pinned || Math.abs(distance) >= 8) {
+        compact = pinned && distance > 0;
+        lastDirectionY = y;
+      }
+      nav.toggleAttribute("data-pinned", pinned);
+      nav.toggleAttribute("data-compact", compact);
     };
     area.addEventListener("scroll", update, { passive: true });
     const observer = new ResizeObserver(update);
@@ -667,17 +678,18 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 onClick={() => selectTab("market")}
               >
                 <OlborsTabIcon icon="market" />
-                {data.event.status === "closed" ? <>
+                <span className="ol-tab-label">{data.event.status === "closed" ? <>
                   <span className="ol-full-label">Oppsummering</span>
                   <span className="ol-short-label">Resultat</span>
-                </> : "Marked"}
+                </> : "Marked"}</span>
               </button>
               <button
+                aria-label="Deltakere"
                 aria-pressed={tab === "customers" && !beerId && !customerId}
                 onClick={() => selectTab("customers")}
               >
                 <OlborsTabIcon icon="customers" />
-                Deltakere
+                <span className="ol-tab-label">Deltakere</span>
               </button>
               <button
                 aria-label="Kjøpshistorikk"
@@ -685,10 +697,10 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 onClick={() => selectTab("history")}
               >
                 <OlborsTabIcon icon="history" />
-                <span className="ol-full-label">Kjøpshistorikk</span>
-                <span className="ol-short-label">Historikk</span>
+                <span className="ol-tab-label"><span className="ol-full-label">Kjøpshistorikk</span>
+                <span className="ol-short-label">Historikk</span></span>
               </button>
-              <button aria-pressed={tab === "rankings" && !beerId && !customerId} onClick={() => selectTab("rankings")}><OlborsTabIcon icon="rankings" />Topplister</button>
+              <button aria-label="Topplister" aria-pressed={tab === "rankings" && !beerId && !customerId} onClick={() => selectTab("rankings")}><OlborsTabIcon icon="rankings" /><span className="ol-tab-label">Topplister</span></button>
             </nav>
           )}
           {!beerId && !customerId && tab === "market" && (data.event.marketEvent || data.event.superOffer) && (
@@ -783,7 +795,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 .map((b) => {
                   const soldOut = b.volumes.every((serving) => serving.stock === 0);
                   return <article
-                    className={`ol-card ol-beer ${!b.active ? "ol-inactive" : ""}`}
+                    className={`ol-card ol-beer ${b.fixed_price ? "ol-market-fixed" : "ol-market-variable"} ${!b.active ? "ol-inactive" : ""}`}
                     key={b.id}
                   >
                     <div className="ol-beer-heading">
@@ -793,6 +805,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                     </div>
                     <strong className="ol-price">
                       {money(b.current_price)} <small>kr/l</small>
+                      {!kiosk && (b.fixed_price ? <span className="ol-gauge-hour">Fast pris</span> : <MobileHourlyChange change={b.last_hours_change ?? 0} />)}
                     </strong>
                     {b.fixed_price ? <span className="ol-fixed-price">Fast pris</span> : <PriceRange
                       name={b.name}
@@ -802,6 +815,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                       base={b.base_price}
                       change={b.last_hours_change ?? 0}
                     />}
+                    {!kiosk && !b.fixed_price && <PriceGauge name={b.name} price={b.current_price} min={b.min_price} max={b.max_price} />}
                     {!kiosk && (
                       <div className="ol-actions">
                         <button

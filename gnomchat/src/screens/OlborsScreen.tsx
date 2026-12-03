@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import Svg, { Line, Polyline } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polyline } from 'react-native-svg';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import * as Haptics from 'expo-haptics';
@@ -16,6 +16,7 @@ import { appApi, appUrl, errorText } from '@/services/appApi';
 import { useAuthStore } from '@/store/authStore';
 import { config } from '@/config';
 import { pickImage } from '@/utils/images';
+import { formatGaugeBound, hourlyGaugeChange, PRICE_GAUGE_CENTER, PRICE_GAUGE_VIEWBOX, PRICE_GAUGE_ZONES, priceGaugeNeedle } from '@/utils/olborsPriceGauge.generated';
 import { Avatar } from '@/components/Avatar';
 import { Button, Card, Chip, Divider, Empty, ErrorBox, Field, IconButton, Loading, Row, Screen, Section, T, ToggleRow, type IconName } from '@/components/ui';
 import { Sheet } from '@/components/Sheet';
@@ -112,36 +113,47 @@ function ExchangeList({ onOpen }: { onOpen: (id: string) => void }) {
 
 function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; onPress: () => void }) {
   const { tokens } = useTheme();
-  const change = beer.last_hours_change ?? 0;
-  const color = change > 0 ? tokens.error : change < 0 ? tokens.success : tokens.textMuted;
+  const { width } = useWindowDimensions();
+  const { direction, label } = hourlyGaugeChange(beer.last_hours_change ?? 0);
+  const changeColor = direction > 0 ? tokens.error : direction < 0 ? tokens.success : tokens.textMuted;
+  const needle = priceGaugeNeedle(beer.current_price, beer.min_price, beer.max_price);
   const soldOut = !beer.volumes.some((volume) => volume.stock == null || volume.stock > 0);
+  const availability = !beer.active ? 'Ikke tilgjengelig' : soldOut ? 'Utsolgt' : '';
+  const unit = currency === 'NOK' ? 'kr/l' : `${currency}/l`;
+  const priceDetails = beer.fixed_price ? 'Fast pris' : `Min ${formatGaugeBound(beer.min_price)}, maks ${formatGaugeBound(beer.max_price)}. ${label} siste time`;
   return (
-    <Pressable accessibilityRole="button" accessibilityHint="Vis detaljer og kjøpsvalg" onPress={onPress} style={({ pressed }) => [styles.beer, { backgroundColor: pressed ? tokens.bgHover : tokens.bgCard, borderColor: tokens.border }]}>
-      <View style={styles.beerMain}>
-      {beer.image_url ? <Image source={{ uri: media(beer.image_url) }} style={styles.beerImage} contentFit="cover" cachePolicy="memory-disk" /> : <View style={[styles.beerImage, { backgroundColor: tokens.accentMuted, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="beer-outline" size={25} color={tokens.accent} /></View>}
-      <View style={{ flex: 1, gap: 3 }}>
-        <T weight={800} numberOfLines={2}>{beer.name}</T>
-        <T size={12} muted numberOfLines={1}>{[beer.brewery, beer.style, `${beer.abv} %`].filter(Boolean).join(' · ')}</T>
-        {soldOut || !beer.active ? <T size={12} color={tokens.error}>{beer.active ? 'Utsolgt' : 'Ikke tilgjengelig'}</T> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel={`${beer.name}, ${money(beer.current_price)} ${unit}. ${priceDetails}.${availability ? ` ${availability}.` : ''}`}
+      accessibilityHint="Vis detaljer og kjøpsvalg" onPress={onPress}
+      style={({ pressed }) => [styles.beer, { backgroundColor: pressed ? tokens.bgHover : tokens.bgCard, borderColor: tokens.border }]}>
+      {width > 355 ? beer.image_url
+        ? <Image source={{ uri: media(beer.image_url) }} style={styles.beerImage} contentFit="cover" cachePolicy="memory-disk" />
+        : <View style={[styles.beerImage, { backgroundColor: tokens.accentMuted, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="beer-outline" size={22} color={tokens.accent} /></View>
+        : null}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <T weight={800} size={14} numberOfLines={2}>{beer.name}</T>
+        <T size={11} muted numberOfLines={1}>{[beer.brewery, beer.style, `${beer.abv} %`].filter(Boolean).join(' · ')}</T>
+        {availability ? <T size={11} color={tokens.error}>{availability}</T> : null}
       </View>
-      <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        <T weight={800} size={17}>{money(beer.current_price)} <T size={10} muted>{currency}/L</T></T>
-        {beer.fixed_price ? <T size={11} muted>Fastpris</T> : null}
-      </View>
-      <Ionicons name="chevron-forward" color={tokens.textMuted} size={15} />
+      <View style={styles.beerPrice}>
+        <T weight={800} size={16}>{money(beer.current_price)}</T>
+        <T size={10} muted>{unit}</T>
+        {beer.fixed_price ? <T size={10} muted>Fast pris</T>
+          : <T size={10} color={changeColor}>{direction === 0 ? label : `${label} /t`}</T>}
       </View>
       {!beer.fixed_price ? (
-        <View style={{ gap: 4 }}>
-          <View style={[styles.priceTrack, { backgroundColor: tokens.border }]}>
-            <View style={[styles.priceTrack, { backgroundColor: tokens.accent, width: `${Math.min(100, Math.max(0, 100 * (beer.current_price - beer.min_price) / (beer.max_price - beer.min_price || 1)))}%` }]} />
-          </View>
-          <View style={styles.line}>
-            <T size={11} muted>Min {money(beer.min_price)}</T>
-            <T size={11} color={color}>{change > 0 ? '+' : change < 0 ? '−' : ''}{money(Math.abs(change))} siste time</T>
-            <T size={11} muted>Maks {money(beer.max_price)}</T>
+        <View style={styles.beerGauge}>
+          <Svg width={58} height={29} viewBox={PRICE_GAUGE_VIEWBOX}>
+            {PRICE_GAUGE_ZONES.map(({ path, color }) => <Path key={color} d={path} stroke={color} strokeWidth={4} fill="none" />)}
+            <Line x1={PRICE_GAUGE_CENTER.x} y1={PRICE_GAUGE_CENTER.y} x2={needle.x} y2={needle.y} stroke={tokens.textPrimary} strokeWidth={2.4} strokeLinecap="round" />
+            <Circle cx={PRICE_GAUGE_CENTER.x} cy={PRICE_GAUGE_CENTER.y} r={3} fill={tokens.textPrimary} />
+          </Svg>
+          <View style={styles.beerGaugeBounds}>
+            <T size={9} weight={600} muted>{formatGaugeBound(beer.min_price)}</T>
+            <T size={9} weight={600} muted>{formatGaugeBound(beer.max_price)}</T>
           </View>
         </View>
       ) : null}
+      <Ionicons name="chevron-forward" color={tokens.textMuted} size={14} />
     </Pressable>
   );
 }
@@ -771,10 +783,11 @@ const styles = StyleSheet.create({
   detailImage: { width: '100%', height: 150, borderRadius: 14 },
 
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  beer: { gap: 8, padding: 10, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
-  beerMain: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  priceTrack: { height: 3, borderRadius: 2 },
-  beerImage: { width: 52, height: 52, borderRadius: 10 },
+  beer: { gap: 7, minHeight: 58, padding: 7, flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
+  beerPrice: { alignItems: 'flex-end' },
+  beerGauge: { width: 58, alignItems: 'center' },
+  beerGaugeBounds: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', columnGap: 3, justifyContent: 'space-between' },
+  beerImage: { width: 36, height: 36, borderRadius: 8 },
   qty: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
 });
