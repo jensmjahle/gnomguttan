@@ -1612,3 +1612,5 @@
 }
 
 .olbors .ol-gift-toggle button[aria-pressed="false"] { background: transparent; color: var(--text-primary); border: 1px solid var(--border); }
+
+.olbors .ol-modal .ol-gift-toggle > button { flex: 1 1 0; }
