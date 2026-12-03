@@ -26,7 +26,7 @@
 .ol-tv .ol-tv-panel h2 { font-size: clamp(1rem, 1.15vw, 1.5rem); margin: 0 0 .6em; line-height: 1.15; }
 .ol-tv .ol-tv-muted { color: var(--text-secondary); }
 .ol-tv .ol-tv-heading { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
-.ol-tv .ol-tv-beers { display: grid; grid-template-columns: repeat(var(--tv-columns, 1), minmax(0, 255px)); grid-auto-rows: 1fr; gap: clamp(5px, .5vw, 11px); }
+.ol-tv .ol-tv-beers { display: grid; grid-template-columns: repeat(var(--tv-columns, 1), minmax(0, var(--tv-card-width, 255px))); grid-auto-rows: 1fr; gap: clamp(5px, .5vw, 11px); }
 .ol-tv .ol-tv-beer {
   display: grid; grid-template-rows: minmax(2.35em, auto) 1.25em auto 2em; gap: 4px;
   min-width: 0; min-height: 7.6em; padding: clamp(6px, .55vw, 12px);
@@ -61,12 +61,12 @@
   display: flex; flex-direction: column; align-items: stretch; justify-content: center;
 }
 .ol-tv .ol-tv-rankings .ol-podium h2 { font-size: clamp(.9rem, 1.1vw, 1.35rem); margin: 0 0 .5em; }
-.ol-tv .ol-tv-rankings .ol-podium-avatar { width: clamp(25px, 3.4vh, 43px); height: clamp(25px, 3.4vh, 43px); }
-.ol-tv .ol-tv-rankings .ol-podium-name { font-size: clamp(.68rem, .88vw, 1.05rem); }
+.ol-tv .ol-tv-rankings .ol-podium-avatar { width: clamp(23px, 3.05vh, 39px); height: clamp(23px, 3.05vh, 39px); }
+.ol-tv .ol-tv-rankings .ol-podium-name { font-size: clamp(.68rem, .88vw, 1.05rem); line-height: 1.1; min-height: 2.2em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ol-tv .ol-tv-rankings .ol-podium-score { font-size: clamp(.64rem, .8vw, 1rem); }
-.ol-tv .ol-tv-rankings .ol-podium-place-1 .ol-podium-step { height: clamp(26px, 5.3vh, 58px); }
-.ol-tv .ol-tv-rankings .ol-podium-place-2 .ol-podium-step { height: clamp(20px, 3.8vh, 40px); }
-.ol-tv .ol-tv-rankings .ol-podium-place-3 .ol-podium-step { height: clamp(15px, 2.6vh, 28px); }
+.ol-tv .ol-tv-rankings .ol-podium-place-1 .ol-podium-step { height: clamp(24px, 4.1vh, 48px); }
+.ol-tv .ol-tv-rankings .ol-podium-place-2 .ol-podium-step { height: clamp(17px, 3.1vh, 36px); }
+.ol-tv .ol-tv-rankings .ol-podium-place-3 .ol-podium-step { height: clamp(13px, 2.1vh, 26px); }
 .ol-tv .ol-tv-recent ol, .ol-tv .ol-tv-popularity ul { list-style: none; padding: 0; margin: 0; }
 .ol-tv .ol-tv-recent li + li { border-top: 1px solid var(--border); }
 .ol-tv .ol-tv-recent time { color: var(--text-secondary); font-size: .8em; }

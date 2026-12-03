@@ -122,7 +122,7 @@ export function KioskDashboard({ name, marketBeers, purchases, popularity, ranki
   records?: KioskRecords; event?: MarketEvent | null; offer?: Offer | null; active: boolean; error: string;
 }) {
   const shelf = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState({ columns: 1, rows: 1, television: false });
+  const [layout, setLayout] = useState({ columns: 1, rows: 1, height: 1080, television: false });
   const [currentPage, setCurrentPage] = useState(0);
   useEffect(() => {
     const element = shelf.current;
@@ -131,11 +131,12 @@ export function KioskDashboard({ name, marketBeers, purchases, popularity, ranki
       const width = element.clientWidth;
       const television = window.innerWidth >= 1050;
       const rows = 2;
+      const height = window.innerHeight;
       const minWidth = television ? (window.innerWidth >= 1550 ? 145 : 130) : 125;
       const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
       const columns = Math.max(1, Math.floor((width + gap) / (minWidth + gap)));
-      setLayout((previous) => previous.columns === columns && previous.rows === rows && previous.television === television
-        ? previous : { columns, rows, television });
+      setLayout((previous) => previous.columns === columns && previous.rows === rows && previous.height === height && previous.television === television
+        ? previous : { columns, rows, height, television });
     };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -149,6 +150,9 @@ export function KioskDashboard({ name, marketBeers, purchases, popularity, ranki
   const beers = marketBeers.slice(page * capacity, (page + 1) * capacity);
   const rowsUsed = layout.television ? Math.min(layout.rows, Math.max(1, beers.length)) : Math.max(1, Math.ceil(beers.length / layout.columns));
   const columns = Math.max(1, Math.ceil(beers.length / rowsUsed));
+  const receiptLimit = layout.television
+    ? Math.max(3, Math.min(10, Math.floor((layout.height - (rowsUsed > 1 ? 530 : 360)) / 74)))
+    : 10;
   useEffect(() => {
     setCurrentPage(0);
     if (pages <= 1) return;
@@ -166,7 +170,7 @@ export function KioskDashboard({ name, marketBeers, purchases, popularity, ranki
         </div>}
         <section className="ol-tv-panel ol-tv-market">
           <div className="ol-tv-heading"><h2>Marked</h2>{pages > 1 && <span className="ol-tv-muted">Side {page + 1} av {pages}</span>}</div>
-          <div ref={shelf} className="ol-tv-beers" style={{ "--tv-columns": columns } as CSSProperties}>{beers.map((beer) => <article className="ol-tv-beer" key={beer.id}>
+          <div ref={shelf} className="ol-tv-beers" style={{ "--tv-columns": columns, "--tv-card-width": columns >= 4 ? "1fr" : "255px" } as CSSProperties}>{beers.map((beer) => <article className="ol-tv-beer" key={beer.id}>
             <div className="ol-tv-beer-heading">
               <img src={beer.image_url || defaultBeerIcon} alt="" onError={(e) => { if (e.currentTarget.getAttribute("src") !== defaultBeerIcon) e.currentTarget.src = defaultBeerIcon; }} />
               <h3 title={beer.name}>{beer.name}</h3>
@@ -180,7 +184,7 @@ export function KioskDashboard({ name, marketBeers, purchases, popularity, ranki
         <div className="ol-tv-secondary">
           <section className="ol-tv-panel ol-tv-recent">
             <h2>Siste kjøp</h2>
-            {purchases.length ? <ol>{purchases.slice(0, 10).map((purchase) => <li key={purchase.id}>
+            {purchases.length ? <ol>{purchases.slice(0, receiptLimit).map((purchase) => <li key={purchase.id}>
               <span><strong>{purchase.beer_name ?? "Øl"}</strong><small>{purchase.buyer_name ? `${purchase.buyer_name} → ${purchase.customer_name}` : purchase.customer_name}</small></span>
               <span>{purchase.qty} × {purchase.volume_ml} ml</span>
               <strong>{amount(purchase.total_price ?? purchase.unit_price)} kr</strong>
