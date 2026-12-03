@@ -196,6 +196,16 @@ const message = (e: unknown) => {
   }
 };
 
+function OlborsTabIcon({ icon }: { icon: "market" | "customers" | "history" | "rankings" }) {
+  const paths = {
+    market: "M3 17l6-6 4 4 7-8m-5 0h5v5",
+    customers: "M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-3.9M9.5 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 5a3.5 3.5 0 0 1 0 6",
+    history: "M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3Zm4 5h6m-6 4h6",
+    rankings: "M3 20v-8h6v8m0 0V5h6v15m0 0v-5h6v5M3 20h18",
+  };
+  return <svg className="ol-tab-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]} /></svg>;
+}
+
 export function OlborsPage({ kiosk = false }: { kiosk?: boolean }) {
   const { eventId, beerId, customerId } = useParams();
   // Exchange state belongs to one route. Remount when leaving or switching
@@ -210,6 +220,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const requestedTab = search.get("view");
   const tab = requestedTab && ["market", "customers", "history", "rankings", "admin"].includes(requestedTab) ? requestedTab : "market";
   const scrollArea = useRef<HTMLDivElement>(null);
+  const stickyNav = useRef<HTMLElement>(null);
   useEffect(() => { scrollArea.current?.scrollTo({ top: 0 }); }, [eventId, tab, beerId, customerId]);
   const setTab = useCallback((next: string) => {
     navigate(`/olbors/${eventId}${next === "market" ? "" : `?view=${next}`}`);
@@ -236,6 +247,22 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const [connected, setConnected] = useState(false);
   const [events, setEvents] = useState<Exchange[]>([]),
     [data, setData] = useState<Snapshot | null>(null);
+  const hasStickyNav = !kiosk && !!data;
+  useEffect(() => {
+    const area = scrollArea.current;
+    const nav = stickyNav.current;
+    if (!hasStickyNav || !area || !nav) return;
+    const update = () => {
+      const top = area.getBoundingClientRect().top + area.clientTop;
+      nav.toggleAttribute("data-pinned", area.scrollTop > 0 && nav.getBoundingClientRect().top <= top + 0.5);
+    };
+    area.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(area);
+    observer.observe(nav);
+    update();
+    return () => { area.removeEventListener("scroll", update); observer.disconnect(); };
+  }, [hasStickyNav]);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
@@ -607,20 +634,21 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             </label>
             <button disabled={busy}>Opprett børs</button>
           </form>
-          <div className="ol-grid">
+          <div className="ol-grid ol-exchange-list">
             {events.map((e) => (
-              <Link className="ol-card" key={e.id} to={`/olbors/${e.id}`}>
-                <h2>{e.name}</h2>
-                <p>
-                  {e.status === "live"
-                    ? "Åpen"
-                    : e.status === "closed"
-                      ? "Avsluttet"
-                      : "Klargjøres"}
-                </p>
-                {e.adminUids.includes(user?.uid ?? 0) && (
-                  <small>Administrator</small>
-                )}
+              <Link className="ol-card ol-exchange-card" key={e.id} to={`/olbors/${e.id}`}>
+                <span className="ol-exchange-thumb" aria-hidden="true">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 9h12v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9Zm12 1h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2M4 9a2.5 2.5 0 0 1 2.6-3.6 3.5 3.5 0 0 1 6-.9A3 3 0 0 1 17 9m-8 3v5m4-5v5" />
+                  </svg>
+                  {e.image_url && <img key={e.image_url} src={e.image_url} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }} />}
+                </span>
+                <div className="ol-exchange-card-text">
+                  <h2>{e.name}</h2>
+                  <span>{e.status === "live" ? "Åpen" : e.status === "closed" ? "Avsluttet" : "Klargjøres"}</span>
+                  {e.adminUids.includes(user?.uid ?? 0) && <small>Administrator</small>}
+                </div>
+                <span className="ol-exchange-card-arrow" aria-hidden="true">›</span>
               </Link>
             ))}
           </div>
@@ -632,12 +660,13 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       {data && (
         <>
           {!kiosk && (
-            <nav className="ol-tabs" aria-label="Ølbørs">
+            <nav ref={stickyNav} className="ol-tabs" aria-label="Ølbørs">
               <button
                 aria-label={data.event.status === "closed" ? "Oppsummering" : "Marked"}
                 aria-pressed={tab === "market" && !beerId && !customerId}
                 onClick={() => selectTab("market")}
               >
+                <OlborsTabIcon icon="market" />
                 {data.event.status === "closed" ? <>
                   <span className="ol-full-label">Oppsummering</span>
                   <span className="ol-short-label">Resultat</span>
@@ -647,6 +676,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 aria-pressed={tab === "customers" && !beerId && !customerId}
                 onClick={() => selectTab("customers")}
               >
+                <OlborsTabIcon icon="customers" />
                 Deltakere
               </button>
               <button
@@ -654,10 +684,11 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 aria-pressed={tab === "history" && !beerId && !customerId}
                 onClick={() => selectTab("history")}
               >
+                <OlborsTabIcon icon="history" />
                 <span className="ol-full-label">Kjøpshistorikk</span>
                 <span className="ol-short-label">Historikk</span>
               </button>
-              <button aria-pressed={tab === "rankings" && !beerId && !customerId} onClick={() => selectTab("rankings")}>Topplister</button>
+              <button aria-pressed={tab === "rankings" && !beerId && !customerId} onClick={() => selectTab("rankings")}><OlborsTabIcon icon="rankings" />Topplister</button>
             </nav>
           )}
           {!beerId && !customerId && tab === "market" && (data.event.marketEvent || data.event.superOffer) && (

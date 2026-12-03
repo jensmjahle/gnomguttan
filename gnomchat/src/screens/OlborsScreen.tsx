@@ -69,9 +69,23 @@ const media = (url?: string) => (url ? (url.startsWith('http') ? url : `${config
 const STATUS: Record<string, string> = { draft: 'Utkast', live: 'Åpen', closed: 'Stengt' };
 const newRequestId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+function ExchangeThumbnail({ url }: { url?: string }) {
+  const { tokens } = useTheme();
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return (
+    <View accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.exchangeThumb, { backgroundColor: tokens.accentMuted }]}>
+      <Ionicons name="beer-outline" size={27} color={tokens.accent} />
+      {url && url !== failedUrl ? <Image source={{ uri: media(url) }} recyclingKey={url} contentFit="cover" cachePolicy="memory-disk"
+        style={StyleSheet.absoluteFill} onError={() => setFailedUrl(url)} /> : null}
+    </View>
+  );
+}
+
 function ExchangeList({ onOpen }: { onOpen: (id: string) => void }) {
   const { tokens } = useTheme();
   const list = useQuery({ queryKey: qk.olborsEvents, queryFn: () => appApi.get<Exchange[]>('/olbors') });
+  const refreshList = list.refetch;
+  useFocusEffect(useCallback(() => { void refreshList({ cancelRefetch: false }); }, [refreshList]));
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -81,7 +95,7 @@ function ExchangeList({ onOpen }: { onOpen: (id: string) => void }) {
       {list.isLoading && !list.data ? <Loading /> : null}
       {(list.data ?? []).map((exchange) => (
         <Card key={exchange.id} onPress={() => onOpen(exchange.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          {exchange.image_url ? <Image source={{ uri: media(exchange.image_url) }} style={{ width: 54, height: 54, borderRadius: 10 }} /> : <Ionicons name="beer" size={40} color={tokens.accent} />}
+          <ExchangeThumbnail key={exchange.image_url ?? "empty"} url={exchange.image_url} />
           <View style={{ flex: 1 }}><T weight={800} size={17}>{exchange.name}</T><T size={12} muted>{STATUS[exchange.status] ?? exchange.status}</T></View>
           <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: exchange.status === 'live' ? tokens.success : exchange.status === 'draft' ? tokens.warning : tokens.textMuted }} />
         </Card>
@@ -753,6 +767,7 @@ const styles = StyleSheet.create({
   screenContent: { padding: 16, gap: 12, paddingBottom: 18 },
   nav: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 8, paddingTop: 6, gap: 4 },
   navItem: { flex: 1, minHeight: 47, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, paddingVertical: 4, gap: 3 },
+  exchangeThumb: { width: 66, height: 58, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   detailImage: { width: '100%', height: 150, borderRadius: 14 },
 
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

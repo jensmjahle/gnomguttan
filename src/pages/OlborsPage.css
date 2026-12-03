@@ -1656,3 +1656,37 @@
 }
 .olbors .ol-market-empty { grid-column: 1 / -1; padding: 12px; color: var(--text-secondary); }
 .olbors .ol-purchase-card button { min-height: 44px; }
+
+.olbors .ol-exchange-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+.olbors .ol-exchange-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 12px; padding: 10px 12px;
+}
+.olbors .ol-exchange-card:hover { border-color: var(--accent); text-decoration: none; }
+.olbors .ol-exchange-card:hover h2 { text-decoration: underline; }
+.olbors .ol-exchange-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.olbors .ol-exchange-thumb {
+  position: relative; width: clamp(64px, 18vw, 88px); aspect-ratio: 6 / 5;
+  display: grid; place-items: center; overflow: hidden; border-radius: 10px;
+  color: var(--accent); background: var(--bg-secondary);
+}
+.olbors .ol-exchange-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.olbors .ol-exchange-card-text { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.olbors .ol-exchange-card-text h2 { margin: 0; font-size: clamp(.96rem, 4vw, 1.2rem); }
+.olbors .ol-exchange-card-text > span, .olbors .ol-exchange-card-text small { font-size: .78rem; color: var(--text-secondary); }
+.olbors .ol-exchange-card-arrow { color: var(--text-secondary); font-size: 1.4rem; }
+
+.olbors:not(.ol-kiosk) > .ol-tabs[data-pinned] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.olbors > .ol-tabs > button {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 0; padding-inline: 4px;
+}
+.olbors > .ol-tabs .ol-tab-icon { flex: none; }
+.olbors > .ol-tabs > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 639px) {
+  .olbors > .ol-tabs > button { flex-direction: column; gap: 3px; min-height: 48px; }
+  .olbors > .ol-tabs .ol-tab-icon { width: 16px; height: 16px; }
+}
