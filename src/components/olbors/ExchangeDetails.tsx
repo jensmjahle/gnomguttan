@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type PointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { CustomerAvatar } from "./CustomerAvatar";
 import { defaultBeerIcon } from "./BeerImagePicker";
@@ -100,6 +100,16 @@ export function PriceChart({ history }: { history: HistoryPoint[] }) {
     y = (price: number) => 195 - ((price - low) / span) * 155;
   const line = points.flatMap((p, index) => index ? [`${x(p.timestamp)},${y(points[index - 1].price)}`, `${x(p.timestamp)},${y(p.price)}`] : [`${x(p.timestamp)},${y(p.price)}`]).join(" "),
     active = points[Math.min(selected ?? points.length - 1, points.length - 1)];
+  function selectPoint(e: PointerEvent<SVGRectElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ts = first + Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * (last - first);
+    let index = 0;
+    points.forEach((point, i) => {
+      if (Math.abs(point.timestamp - ts) < Math.abs(points[index].timestamp - ts)) index = i;
+    });
+    setSelected(index);
+  }
   return (
     <div className="ol-chart">
       <svg
@@ -175,22 +185,8 @@ export function PriceChart({ history }: { history: HistoryPoint[] }) {
           width={width - 95}
           height="180"
           fill="transparent"
-          onPointerMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ts =
-              first +
-              Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) *
-                (last - first);
-            let index = 0;
-            points.forEach((p, i) => {
-              if (
-                Math.abs(p.timestamp - ts) <
-                Math.abs(points[index].timestamp - ts)
-              )
-                index = i;
-            });
-            setSelected(index);
-          }}
+          onPointerDown={selectPoint}
+          onPointerMove={(e) => { if (e.pointerType !== "touch") selectPoint(e); }}
         />
       </svg>
       <div className="ol-chart-tooltip" aria-live="polite">
@@ -247,6 +243,7 @@ export function BeerDetails({
     image_url?: string;
     min_price?: number;
     max_price?: number;
+    fixed_price?: boolean;
     volumes: { volume_ml: number; stock?: number }[];
   };
   history: HistoryPoint[];
@@ -295,16 +292,14 @@ export function BeerDetails({
       <section className="ol-card ol-beer-hero">
         <div className="ol-beer-identity"><img src={beer.image_url || defaultBeerIcon} alt={beer.name} onError={(e) => { e.currentTarget.src = defaultBeerIcon; }} /><div><span className="ol-beer-eyebrow">{beer.style || "Øl"}</span><h2>{beer.name}</h2><p>{beer.brewery}</p></div></div>
         <strong className="ol-beer-hero-price">{money(beer.current_price)} <small>kr/l</small></strong>
-        <p className={`ol-beer-hero-change ${change >= 0 ? "ol-up" : "ol-down"}`}>{change >= 0 ? "+" : ""}{money(changePercent)} % ({money(change)} kr/l)<small>i valgt periode</small></p>
+        {beer.fixed_price ? <p className="ol-beer-hero-change">Fast pris<small>Ølet følger ikke børsreglene.</small></p> : <p className={`ol-beer-hero-change ${change >= 0 ? "ol-up" : "ol-down"}`}>{change >= 0 ? "+" : ""}{money(changePercent)} % ({money(change)} kr/l)<small>i valgt periode</small></p>}
         <button className="ol-beer-detail-buy" disabled={!canBuy} onClick={onBuy}>Kjøp {beer.name}</button>
-        <h3>Om ølet</h3>
-        <p>{beer.description}</p>
+        {beer.description && <><h3>Om ølet</h3><p>{beer.description}</p></>}
         <div className="ol-beer-facts">
           <span>{beer.abv}% ABV</span>
           {beer.ibu > 0 && <span>{beer.ibu} IBU</span>}
-          <span>{beer.style}</span>
-          {beer.min_price != null && <span>Min {money(beer.min_price)} kr/l</span>}
-          {beer.max_price != null && <span>Maks {money(beer.max_price)} kr/l</span>}
+          {!beer.fixed_price && beer.min_price != null && <span>Min {money(beer.min_price)} kr/l</span>}
+          {!beer.fixed_price && beer.max_price != null && <span>Maks {money(beer.max_price)} kr/l</span>}
           {beer.volumes.map((v) => (
             <span key={v.volume_ml}>
               {v.volume_ml} ml{v.stock == null ? "" : ` · ${v.stock} på lager`}
@@ -358,8 +353,10 @@ export function BeerDetails({
       )}
         </div>
       <section className="ol-card ol-detail">
-        <h2>Kursutvikling</h2>
-        <div className="ol-actions">
+        <h2>{beer.fixed_price ? "Pris" : "Kursutvikling"}</h2>
+        {beer.fixed_price && <p><strong>{money(beer.current_price)} kr/l</strong> · fast pris, ingen kursendringer.</p>}
+        {!beer.fixed_price && <>
+        <div className="ol-actions" aria-label="Tidsrom for grafen">
           {[
             ["1h", "Siste time"],
             ["3h", "Siste 3 timer"],
@@ -397,6 +394,7 @@ export function BeerDetails({
             <strong>{money(beer.current_price)} kr/l</strong>
           </div>
         </div>
+        </>}
       </section>
       </div>
     </>

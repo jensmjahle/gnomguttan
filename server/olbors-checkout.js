@@ -54,7 +54,22 @@ export function missingProfileFields(customer, config = DEFAULT_CHECKOUT) {
 }
 const cents = (n) => Math.round(n * 100) / 100;
 export const checkoutHash = (config) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
-export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now()) {
+// Recipient price adjustments are per serving, not per liter. Never create a
+// negative charge via the recipient override (negative legacy market prices are
+// still supported on self-purchases).
+function recipientPrice(beer, qty, totalBeforeAdjustment, isGift) {
+  if (!isGift) return 0;
+  return cents(Math.max(0, totalBeforeAdjustment + (beer.other_price_adjustment ?? 0) * qty) - totalBeforeAdjustment);
+}
+export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), { isGift = false } = {}) {
+  if (beer.fixed_price) {
+    const unitPrice = beer.base_price;
+    const subtotal = cents(unitPrice * qty * volume / 1000);
+    const recipientAdjustment = recipientPrice(beer, qty, subtotal, isGift);
+    return { unitPrice, subtotal, commissionFee: 0, adjustments: [], adjustmentPercent: 0,
+      adjustedSubtotal: subtotal, recipientAdjustment, total: cents(subtotal + recipientAdjustment),
+      superOfferApplied: false, superOfferId: null };
+  }
   const config = checkoutSettings(d.checkoutSettings);
   let fee = config.fixedFee;
   if (config.commissionMode === "profile") for (const rule of config.commissionRules) {
@@ -97,6 +112,8 @@ export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now()) 
   const subtotal = cents(unitPrice * qty * volume / 1000);
   const percent = Math.max(-90, Math.min(100, adjustments.reduce((sum, r) => sum + r.percent, 0)));
   const adjustedSubtotal = cents(subtotal * (1 + percent / 100));
+  const totalBeforeAdjustment = cents(adjustedSubtotal + fee);
+  const recipientAdjustment = recipientPrice(beer, qty, totalBeforeAdjustment, isGift);
   return { unitPrice, subtotal, commissionFee: cents(fee), adjustments, adjustmentPercent: percent, adjustedSubtotal,
-    total: cents(adjustedSubtotal + fee), superOfferApplied, superOfferId: superOfferApplied ? offer.id : null };
+    recipientAdjustment, total: cents(totalBeforeAdjustment + recipientAdjustment), superOfferApplied, superOfferId: superOfferApplied ? offer.id : null };
 }

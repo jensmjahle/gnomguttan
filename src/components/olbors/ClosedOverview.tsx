@@ -14,7 +14,7 @@ export type ClosedSummary = Totals & {
   firstPurchase: { customerId: string; customer: string; timestamp: string } | null;
   personal: Totals | null;
 };
-type Customer = { id: string; name: string; profile_image_url?: string; liters: number; spend: number; peakBac?: number | null };
+type Customer = { id: string; name: string; profile_image_url?: string; liters: number; spend: number; peakBac?: number | null; alcoholUnits?: number };
 const number = (value: number) => value.toLocaleString("nb-NO", { maximumFractionDigits: 2 });
 
 function Metrics({ totals }: { totals: Totals }) {
@@ -33,13 +33,14 @@ export function ClosedOverview({ summary, customers, eventId, kiosk, myCustomerI
 }) {
   const beerLink = (id: string, name: string) => kiosk ? name : <Link to={`/olbors/${eventId}/beer/${id}`}>{name}</Link>;
   const customerLink = (id: string, name: string) => kiosk ? name : <Link to={`/olbors/${eventId}/customer/${id}`}>{name}</Link>;
-  const ranking = (field: "liters" | "spend" | "peakBac") => [...customers]
+  const ranking = (field: "liters" | "spend" | "peakBac" | "alcoholUnits") => [...customers]
     .sort((a, b) => (b[field] ?? -1) - (a[field] ?? -1) || a.id.localeCompare(b.id))
     .map((customer) => ({ ...customer, score: customer[field] ?? 0, available: customer[field] != null }));
   const rankings = [
     { title: "Mest væske konsumert", unit: "L", entries: ranking("liters") },
     { title: "Høyest barregning", unit: "kr", entries: ranking("spend") },
     { title: "Høyeste toppromille", unit: "‰", entries: ranking("peakBac") },
+    { title: "Alkoholenheter", unit: "enh.", entries: ranking("alcoholUnits") },
   ];
   const favorite = summary.personal?.beers[0];
   return <div className="ol-final-overview">
@@ -64,7 +65,7 @@ export function ClosedOverview({ summary, customers, eventId, kiosk, myCustomerI
         {!list.entries.length && <p>Ingen deltakere.</p>}
       </section>)}
     </div>
-    <small>Toppromille er høyeste beregnede verdi under børsen, med forbrenning mellom kjøp. Manglende vekt vises som «–». Et underholdningsestimat, ikke en måling.</small>
+    <small>Toppromille er høyeste beregnede verdi under børsen, med forbrenning mellom kjøp. Manglende vekt vises som «–». Et underholdningsestimat, ikke en måling. Én alkoholenhet er 12 gram ren alkohol.</small>
     <div className="ol-final-stat-panels">
       <section className="ol-card">
         <h2>Hele børsen i tall</h2>

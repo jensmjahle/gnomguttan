@@ -1,5 +1,18 @@
 const total = (t) => Number(t.total_price ?? t.unit_price);
 const liters = (t) => (Number(t.qty) * Number(t.volume_ml)) / 1000;
+// Count all purchases, not just the latest page in the event snapshot.
+export function beerPopularity(exchange) {
+  const byBeer = new Map();
+  const names = new Map(exchange.beers.map(({ id, name }) => [id, name]));
+  for (const tx of exchange.transactions) {
+    const id = tx.event_beer_id;
+    const row = byBeer.get(id) ?? { id, name: names.get(id) ?? "Ukjent øl", quantity: 0, liters: 0 };
+    row.quantity += Number(tx.qty);
+    row.liters += liters(tx);
+    byBeer.set(id, row);
+  }
+  return [...byBeer.values()].sort((a, b) => b.quantity - a.quantity || b.liters - a.liters || a.id.localeCompare(b.id));
+}
 export function exchangeSummary(exchange, customerId = null) {
   const aggregate = (transactions) => {
     const byBeer = new Map();
@@ -56,6 +69,7 @@ export function beerAnalytics(exchange, beer) {
     customer:
       exchange.customers.find((c) => c.id === t.customer_id)?.name ??
       "Ukjent deltaker",
+    ...(t.buyer_customer_id ? { buyer_customer_id: t.buyer_customer_id, buyer_name: t.buyer_name } : {}),
     pricePerLiter: liters(t) > 0 ? total(t) / liters(t) : null,
     total: total(t),
     qty: t.qty,
@@ -173,6 +187,7 @@ export function customerAnalytics(exchange, customer, now = Date.now()) {
     liters: litersTotal,
     spend,
     drinks,
+    alcoholUnits: grams / 12,
     bac,
     peakBac,
     peakBacAt,

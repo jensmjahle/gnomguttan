@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { BSON } from "mongodb";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { recalculate, commission, pricingSettings, houseMetrics, referenceCost, quoteNeedsProtection, emergencyPrices, protectionActive } from "./olbors-pricing.js";
-import { beerAnalytics, customerAnalytics, exchangeSummary } from "./olbors-analytics.js";
+import { recalculate, commission, pricingSettings, houseMetrics, marketHouseMetrics, referenceCost, quoteNeedsProtection, emergencyPrices, protectionActive } from "./olbors-pricing.js";
+import { beerAnalytics, beerPopularity, customerAnalytics, exchangeSummary } from "./olbors-analytics.js";
 import { marketSettings, marketClockDue, advanceMarketClock, startMarketEvent, endMarketEvent, normalPrices, applyMarketPrices, logPrices } from "./olbors-market.js";
 import { checkoutSettings, missingProfileFields, checkoutQuote, checkoutHash } from "./olbors-checkout.js";
 import { offerSettings, offerClockDue, advanceOfferClock, startSuperOffer, endSuperOffer } from "./olbors-offers.js";
@@ -55,6 +55,22 @@ const number = (v, min, max) => {
     fail(400, "Ugyldig tallverdi.");
   return n;
 };
+
+function purchaseRecipient(d, buyer, beer, id) {
+  if (id == null || id === buyer.id) return buyer;
+  if (!beer.allow_buy_for_others) fail(403, "Dette ølet kan ikke kjøpes til andre.");
+  const recipient = d.customers.find((c) => c.id === id && !c.merged_into);
+  if (!recipient) fail(400, "Velg en gyldig deltaker på denne børsen.");
+  return recipient;
+}
+const receiptRecipientMatches = (receipt, id) => id != null && [receipt.customer_id, receipt.original_customer_id].includes(id);
+function publicReceipt(receipt) {
+  const { checkout_quote_id, ...rest } = receipt;
+  return rest;
+}
+const beerCheckoutHash = (beer) => checkoutHash([
+  Boolean(beer.fixed_price), beer.base_price, Boolean(beer.allow_buy_for_others), beer.other_price_adjustment ?? 0,
+]);
 
 export async function ensureOlborsIndexes(db) {
   await db.collection(EXCHANGES).createIndex({ id: 1 }, { unique: true });
@@ -214,7 +230,7 @@ async function snapshot(d, user, kiosk = false, db) {
     .slice(-100)
     .reverse()
     .map((t) => ({
-      ...t,
+      ...publicReceipt(t),
       customer_name: customers.find((c) => c.id === t.customer_id)?.name,
       beer_name: beers.find((b) => b.id === t.event_beer_id)?.name,
     }));
@@ -243,7 +259,8 @@ async function snapshot(d, user, kiosk = false, db) {
     customers,
     transactions,
     isAdmin: user ? isAdmin(d, user) : false,
-    myCustomerId: user ? d.customers.find((c) => c.uid === user.uid)?.id : null,
+    myCustomerId: user ? customers.find((c) => c.uid === user.uid)?.id ?? null : null,
+    beerPopularity: beerPopularity(d),
     summary: d.status === "closed"
       ? { ...exchangeSummary(d, user ? d.customers.find((c) => c.uid === user.uid && !c.merged_into)?.id : null), customers: customers.map((c) => ({ ...c, quantity: c.drinks, variety: new Set(d.transactions.filter((t) => t.customer_id === c.id).map((t) => t.event_beer_id)).size })) }
       : null,
@@ -397,7 +414,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
     return {
       total: rows.length,
       items: rows.slice(offset, offset + limit).map((t) => ({
-        ...t,
+        ...publicReceipt(t),
         customer_name: d.customers.find((c) => c.id === t.customer_id)?.name,
         beer_name: d.beers.find((b) => b.id === t.event_beer_id)?.name,
       })),
@@ -469,7 +486,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         if (!req.body.pricingSettings || typeof req.body.pricingSettings !== "object" || Array.isArray(req.body.pricingSettings)) fail(400, "Ugyldige prisinnstillinger.");
         try { d.pricingSettings = pricingSettings({ ...pricingSettings(d.pricingSettings), ...req.body.pricingSettings }); }
         catch (e) { fail(400, e.message); }
-        d.pricingState = { emergency: protectionActive(houseMetrics(d.beers, d.transactions), d.pricingSettings) };
+        d.pricingState = { emergency: protectionActive(marketHouseMetrics(d.beers, d.transactions), d.pricingSettings) };
       }
       if ("marketSettings" in req.body) {
         if (!req.body.marketSettings || typeof req.body.marketSettings !== "object" || Array.isArray(req.body.marketSettings)) fail(400, "Ugyldige hendelsesinnstillinger.");
@@ -618,10 +635,15 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       const values = { ...b, current_price: b?.normal_price ?? b?.current_price, ...req.body };
       const n = String(values.name ?? "").trim();
       if (!n) fail(400, "Navn mangler.");
-      const min = number(values.min_price, -100000, 100000),
-        max = number(values.max_price, min, 100000);
-      const base = number(values.base_price, min, max),
-        current = number(values.current_price ?? base, min, max);
+      for (const key of ["fixed_price", "allow_buy_for_others"])
+        if (key in req.body && typeof req.body[key] !== "boolean") fail(400, "Ugyldig prisvalg.");
+      const fixed = values.fixed_price === true;
+      const fixedBase = fixed ? number(values.base_price, 0, 100000) : null;
+      const min = number(values.min_price ?? fixedBase, -100000, 100000),
+        max = number(values.max_price ?? fixedBase, min, 100000);
+      const base = fixedBase ?? number(values.base_price, min, max),
+        current = fixed ? base : number(values.current_price ?? base, min, max);
+      const otherPriceAdjustment = number(values.other_price_adjustment ?? 0, -100000, 100000);
       const volumes = values.volumes;
       if (!Array.isArray(volumes) || !volumes.length || volumes.length > 20)
         fail(400, "Legg til serveringsvolum.");
@@ -643,6 +665,9 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         min_price: min,
         max_price: max,
         current_price: current,
+        fixed_price: fixed,
+        allow_buy_for_others: values.allow_buy_for_others === true,
+        other_price_adjustment: otherPriceAdjustment,
         volumes: v,
         abv: number(values.abv ?? 4.5, 0, 100),
         ibu: number(values.ibu ?? 0, 0, 1000),
@@ -658,7 +683,11 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         Object.assign(b, updated);
         if (req.body.cost_price === null) delete b.cost_price;
       } else d.beers.push(updated);
-      if (d.marketEvent) (b ?? updated).normal_price = current;
+      if (fixed && d.superOffer?.beerId === updated.id) endSuperOffer(d, Date.now(), "fixed-price");
+      if (d.marketEvent || d.superOffer?.beerId === updated.id) {
+        const currentBeer = d.beers.find((beer) => beer.id === updated.id);
+        currentBeer.normal_price = current;
+      }
       applyMarketPrices(d, normalPrices(d));
       logPrices(d, beforePrices, Date.now(), "beer-edit");
       return d.beers.find((beer) => beer.id === updated.id);
@@ -699,11 +728,13 @@ export function registerOlborsRoutes(router, { getDatabase }) {
     const b = d.beers.find((b) => b.id === req.body.beerId && b.active);
     const qty = number(req.body.qty, 1, d.maxUnitsPerPurchase ?? 1), volume = number(req.body.volume_ml, 1, 10000);
     if (!b || !Number.isInteger(qty) || !b.volumes.some((v) => v.volume_ml === volume)) fail(400, "Ugyldig kjøp.");
-    const quote = checkoutQuote(d, c, b, qty, volume);
+    const recipient = purchaseRecipient(d, c, b, req.body.recipientId);
+    const quote = checkoutQuote(d, c, b, qty, volume, Date.now(), { isGift: recipient.id !== c.id });
     const stored = { ...quote, id: randomUUID(), eventId: d.id, uid: req.currentUser.uid, beerId: b.id, qty, volume, expectedPrice: b.current_price,
-      configHash: checkoutHash(checkoutSettings(d.checkoutSettings)), profileHash: checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")), expiresAt: new Date(Date.now() + 120000) };
+      recipientId: recipient.id, beerCheckoutHash: beerCheckoutHash(b), configHash: checkoutHash(checkoutSettings(d.checkoutSettings)),
+      profileHash: checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")), expiresAt: new Date(Date.now() + 120000) };
     await db.collection("olbors_quotes").insertOne(stored);
-    return { ...quote, id: stored.id, expectedPrice: b.current_price, expiresAt: stored.expiresAt };
+    return { ...quote, id: stored.id, recipientId: recipient.id, expectedPrice: b.current_price, expiresAt: stored.expiresAt };
   });
   route("post", "/:id/purchases", async (req, db) => {
     const observed = await db.collection(EXCHANGES).findOne({ id: req.params.id });
@@ -726,9 +757,12 @@ export function registerOlborsRoutes(router, { getDatabase }) {
           duplicate.event_beer_id !== req.body.beerId ||
           duplicate.qty !== Number(req.body.qty) ||
           duplicate.volume_ml !== Number(req.body.volume_ml) ||
-          (req.body.customerId != null && ![duplicate.customer_id, duplicate.original_customer_id].includes(
-            req.body.customerId,
-          ))
+          (duplicate.buyer_customer_id || req.body.recipientId != null
+            ? !receiptRecipientMatches(duplicate, req.body.recipientId)
+            : false) ||
+          (req.body.customerId != null && (duplicate.buyer_customer_id
+            ? duplicate.buyer_customer_id !== req.body.customerId
+            : !receiptRecipientMatches(duplicate, req.body.customerId)))
         )
           fail(
             409,
@@ -756,12 +790,23 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       if (missingProfileFields(c, config).length) fail(422, "Fyll ut profilen din før du kjøper øl.");
       if (Number(req.body.expectedPrice) !== b.current_price)
         fail(409, "Prisen har endret seg. Kontroller ny pris og prøv igjen.");
-      if (req.body.quoteId && (!quote || quote.expiresAt.getTime() <= Date.now() || quote.beerId !== b.id || quote.qty !== qty || quote.volume !== volume || quote.expectedPrice !== b.current_price || quote.configHash !== checkoutHash(config) || quote.profileHash !== checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")) || (quote.superOfferApplied && (d.superOffer?.id !== quote.superOfferId || d.superOffer.buyerUids.includes(c.uid))))) fail(409, "Pristilbudet har endret seg. Kontroller ny total og bekreft på nytt.");
+      const recipient = purchaseRecipient(d, c, b, req.body.recipientId);
+      const isGift = recipient.id !== c.id;
+      // Third-party billing is accepted only against a quote explicitly bound
+      // to the actor, recipient, and exact product/price configuration.
+      if ((isGift && !req.body.quoteId) || (req.body.quoteId && (
+        !quote || quote.expiresAt.getTime() <= Date.now() || quote.beerId !== b.id ||
+        d.transactions.some((tx) => tx.checkout_quote_id === quote.id) ||
+        quote.qty !== qty || quote.volume !== volume || quote.expectedPrice !== b.current_price ||
+        quote.recipientId !== recipient.id || quote.beerCheckoutHash !== beerCheckoutHash(b) ||
+        quote.configHash !== checkoutHash(config) || quote.profileHash !== checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")) ||
+        (quote.superOfferApplied && (d.superOffer?.id !== quote.superOfferId || d.superOffer.buyerUids.includes(c.uid)))
+      ))) fail(409, "Pristilbudet har endret seg. Kontroller ny total og bekreft på nytt.");
       const cart = quote ?? checkoutQuote(d, c, b, qty, volume), total = cart.total;
       const settings = pricingSettings(d.pricingSettings),
-        metrics = houseMetrics(d.beers, d.transactions),
+        metrics = marketHouseMetrics(d.beers, d.transactions),
         cost = referenceCost(b) * volume / 1000 * qty;
-      if (quoteNeedsProtection(metrics, settings, total, cost)) {
+      if (!b.fixed_price && quoteNeedsProtection(metrics, settings, total, cost)) {
         const previous = d.beers.map((beer) => ({ ...beer }));
         const protectedPrices = emergencyPrices(normalPrices(d), settings);
         if (!d.marketEvent && !d.superOffer && protectedPrices.every((price, index) => price.current_price === d.beers[index].current_price))
@@ -777,9 +822,12 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       const t = {
         id: randomUUID(),
         requestId: key,
+        ...(quote ? { checkout_quote_id: quote.id } : {}),
         event_id: d.id,
         event_beer_id: b.id,
-        customer_id: c.id,
+        customer_id: recipient.id,
+        ...(isGift ? { buyer_customer_id: c.id, buyer_name: c.name, recipient_adjustment: cart.recipientAdjustment } : {}),
+        ...(b.fixed_price ? { fixed_price_purchase: true } : {}),
         uid: req.currentUser.uid,
         qty,
         volume_ml: volume,
@@ -802,14 +850,16 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         d.superOffer.buyerUids.push(c.uid); d.superOffer.remainingPurchases--;
         if (!d.superOffer.remainingPurchases) endSuperOffer(d, Date.parse(t.created_at), "sold");
       }
-      d.pricingState = { emergency: protectionActive(houseMetrics(d.beers, d.transactions), settings, d.pricingState?.emergency) };
-      if (d.pricingState.emergency) { endSuperOffer(d, Date.parse(t.created_at), "house-protection"); endMarketEvent(d, Date.parse(t.created_at), "house-protection"); }
-      applyMarketPrices(d, recalculate(normalPrices(d), d.transactions, b.id, qty, { volumeMl: volume, settings, emergency: d.pricingState.emergency }));
-      logPrices(d, beforePrices, Date.parse(t.created_at), "purchase");
-      advanceMarketClock(d, Date.parse(t.created_at));
+      if (!b.fixed_price) {
+        d.pricingState = { emergency: protectionActive(marketHouseMetrics(d.beers, d.transactions), settings, d.pricingState?.emergency) };
+        if (d.pricingState.emergency) { endSuperOffer(d, Date.parse(t.created_at), "house-protection"); endMarketEvent(d, Date.parse(t.created_at), "house-protection"); }
+        applyMarketPrices(d, recalculate(normalPrices(d), d.transactions, b.id, qty, { volumeMl: volume, settings, emergency: d.pricingState.emergency }));
+        logPrices(d, beforePrices, Date.parse(t.created_at), "purchase");
+        advanceMarketClock(d, Date.parse(t.created_at));
+      }
       return t;
     });
     if (result.requote) fail(409, "Tapsvernet har justert prisene. Kontroller den nye prisen og bekreft kjøpet på nytt.");
-    return result;
+    return publicReceipt(result);
   });
 }

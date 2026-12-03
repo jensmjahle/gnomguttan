@@ -12,7 +12,7 @@ export type CheckoutSettings = {
 };
 export type OfferSettings = { enabled: boolean; intervalMinutes: number; mode: "minimum" | "percent"; discountPercent: number; purchaseSlots: number; durationSeconds: number; excludedBeerIds: string[] };
 export type SuperOffer = { id: string; beerId: string; price: number; remainingPurchases: number; ends_at: string };
-export type PurchaseQuote = { id: string; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; adjustmentPercent: number; adjustedSubtotal: number; total: number; superOfferApplied: boolean };
+export type PurchaseQuote = { id: string; recipientId?: string | null; recipientAdjustment?: number; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; adjustmentPercent: number; adjustedSubtotal: number; total: number; superOfferApplied: boolean };
 const profileFields = [["work_relationship", "Arbeidsforhold"], ["marital_status", "Sivilstatus"], ["height", "Høyde (cm)"], ["weight", "Vekt (kg)"], ["shoe_size", "Skostørrelse"], ["gender", "Kjønn"], ["experience_level", "Erfaring"]];
 export function CheckoutControls({ settings, busy, onSave }: { settings: CheckoutSettings; busy: boolean; onSave: (next: CheckoutSettings) => Promise<void> }) {
   const [config, setConfig] = useState(settings);
