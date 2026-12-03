@@ -79,7 +79,7 @@ function groupResponses(responses: EventResponse[]) {
 }
 
 function getResponseCount(event: CommunityEvent, status: EventRsvpStatus) {
-  return event.responses.filter((response) => response.status === status).length;
+  return event.responses.filter((response) => response.status === status).length + (status === 'coming' ? event.guests?.length ?? 0 : 0);
 }
 
 export function EventsWidget() {
@@ -285,7 +285,7 @@ export function EventsWidget() {
                 ...option,
                 count: getResponseCount(event, option.value),
               }));
-              const totalResponses = event.responses.length;
+              const totalResponses = event.responses.length + (event.guests?.length ?? 0);
               const myResponse = user ? event.responses.find((response) => response.uid === user.uid) ?? null : null;
               const myStatus = myResponse?.status ?? null;
               const responseGroups = groupResponses(event.responses);
@@ -359,10 +359,10 @@ export function EventsWidget() {
                         return (
                           <div key={option.value} className={styles.responseGroup}>
                             <span className={styles.responseLabel}>
-                              {option.label} <span className={styles.responseCount}>({group.length})</span>
+                              {option.label} <span className={styles.responseCount}>({group.length + (option.value === 'coming' ? event.guests?.length ?? 0 : 0)})</span>
                             </span>
                             <div className={styles.responseList}>
-                              {group.length === 0 ? (
+                              {group.length === 0 && (option.value !== 'coming' || !event.guests?.length) ? (
                                 <span className={styles.responseEmpty}>Ingen enda</span>
                               ) : (
                                 group.map((response) => (
@@ -377,6 +377,9 @@ export function EventsWidget() {
                                   />
                                 ))
                               )}
+                              {option.value === 'coming' && event.guests?.map((guest) => (
+                                <span key={guest.id} className={styles.responseChip}>{guest.name} · Gjest</span>
+                              ))}
                             </div>
                           </div>
                         );

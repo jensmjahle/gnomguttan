@@ -47,7 +47,7 @@ export function EventCard({ item }: Props) {
     }
   };
 
-  const comingCount = event.responses.filter((r) => r.status === 'coming').length;
+  const comingCount = event.responses.filter((r) => r.status === 'coming').length + (event.guests?.length ?? 0);
   const maybeCount = event.responses.filter((r) => r.status === 'maybe').length;
   const cannotCount = event.responses.filter((r) => r.status === 'cannot').length;
 

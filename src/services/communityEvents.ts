@@ -293,6 +293,7 @@ export function normalizeCommunityEvent(event: unknown): CommunityEvent {
     createdAt,
     createdBy: normalizePerson(raw?.createdBy),
     responses,
+    guests: Array.isArray(raw?.guests) ? raw.guests : [],
     status: raw?.status === 'draft' ? 'draft' : 'published',
     updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : createdAt,
     publishedAt: typeof raw?.publishedAt === 'number' ? raw.publishedAt : undefined,
@@ -442,6 +443,13 @@ export async function deleteCommunityEvent(eventId: string): Promise<void> {
 
 export async function respondToCommunityEvent(eventId: string, status: EventRsvpStatus): Promise<CommunityEvent> {
   const event = await appApi.post<CommunityEvent>(`/community-events/${eventId}/respond`, { status });
+  const normalized = normalizeCommunityEvent(event);
+  useCommunityEventStore.getState().upsertEvent(normalized);
+  return normalized;
+}
+
+export async function addCommunityEventGuest(eventId: string, name: string): Promise<CommunityEvent> {
+  const event = await appApi.post<CommunityEvent>(`/community-events/${eventId}/guests`, { name });
   const normalized = normalizeCommunityEvent(event);
   useCommunityEventStore.getState().upsertEvent(normalized);
   return normalized;

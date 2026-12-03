@@ -63,7 +63,7 @@ function EventBody({ event }: { event: CommunityEvent }) {
   const { data: events } = useCommunityEvents();
   const live = events?.find((item) => item.id === event.id) ?? event;
   const mine = live.responses?.find((response) => response.uid === uid)?.status;
-  const coming = live.responses?.filter((response) => response.status === 'coming').length ?? 0;
+  const coming = (live.responses?.filter((response) => response.status === 'coming').length ?? 0) + (live.guests?.length ?? 0);
 
   const respond = async (status: EventRsvpStatus) => {
     setBusy(true);

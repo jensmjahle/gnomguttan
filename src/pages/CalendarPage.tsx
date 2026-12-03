@@ -146,10 +146,10 @@ function EventCard({
   const responseSummary = RSVP_OPTIONS
     .map((option) => ({
       ...option,
-      count: event.responses.filter((response) => response.status === option.value).length,
+      count: event.responses.filter((response) => response.status === option.value).length + (option.value === 'coming' ? event.guests?.length ?? 0 : 0),
     }))
     .filter((option) => option.count > 0);
-  const totalResponses = event.responses.length;
+  const totalResponses = event.responses.length + (event.guests?.length ?? 0);
   const isDraft = getEventStatus(event) === 'draft';
   const cardStyle = { '--accent': accent } as CSSProperties;
 
