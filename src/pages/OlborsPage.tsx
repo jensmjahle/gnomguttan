@@ -1,5 +1,5 @@
 import { avatarUrl } from '@/utils/avatar';
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { appApi } from "@/services/appApi";
@@ -209,6 +209,8 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const [search] = useSearchParams();
   const requestedTab = search.get("view");
   const tab = requestedTab && ["market", "customers", "history", "rankings", "admin"].includes(requestedTab) ? requestedTab : "market";
+  const scrollArea = useRef<HTMLDivElement>(null);
+  useEffect(() => { scrollArea.current?.scrollTo({ top: 0 }); }, [tab]);
   const setTab = useCallback((next: string) => {
     navigate(`/olbors/${eventId}${next === "market" ? "" : `?view=${next}`}`);
   }, [eventId, navigate]);
@@ -541,6 +543,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const selectTab = setTab;
   const content = (
     <div
+      ref={scrollArea}
       className={`olbors ${kiosk ? "ol-kiosk" : ""} ${kiosk && closedOverview ? "ol-kiosk-closed" : ""}`}
     >
       <header className="ol-header">
@@ -696,26 +699,22 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 {[
                   ["Vinnere siste timen", true],
                   ["Tapere siste timen", false],
-                ].map(([title, winners]) => (
-                  <section className="ol-card" key={String(title)}>
+                ].map(([title, winners]) => {
+                  const movers = data.beers
+                    .filter((b) => b.active && !b.fixed_price && (winners ? hourlyPercent(b) > 0 : hourlyPercent(b) < 0))
+                    .sort((a, b) => winners ? hourlyPercent(b) - hourlyPercent(a) : hourlyPercent(a) - hourlyPercent(b))
+                    .slice(0, 3);
+                  return <section className="ol-card" key={String(title)}>
                     <h2>{title}</h2>
-                    {[...data.beers]
-                      .filter((b) => b.active && !b.fixed_price)
-                      .sort((a, b) =>
-                        winners
-                          ? hourlyPercent(b) - hourlyPercent(a)
-                          : hourlyPercent(a) - hourlyPercent(b),
-                      )
-                      .slice(0, 3)
-                      .map((b) => (
+                    {movers.map((b) => (
                         <div className="ol-row" key={b.id}>
                           {kiosk ? <span>{b.name}</span> : <Link to={`/olbors/${eventId}/beer/${b.id}`}>{b.name}</Link>}
                           <strong>{money(hourlyPercent(b))}%</strong>
                         </div>
                       ))}
-                    <small>Endring siste 60 minutter</small>
-                  </section>
-                ))}
+                    <small>{movers.length ? "Endring siste 60 minutter" : winners ? "Ingen prisøkninger siste time." : "Ingen prisfall siste time."}</small>
+                  </section>;
+                })}
               </div>
             )}
           {!closedOverview && (tab === "market" || kiosk) && !customerId && !beerId && (

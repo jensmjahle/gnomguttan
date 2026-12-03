@@ -1406,8 +1406,9 @@
 .ol-beer-details-main { display: contents; }
 .ol-beer-hero { order: 0; }
 .ol-beer-details-layout > .ol-detail { order: 1; }
-.ol-beer-trade-stats { order: 2; }
-.ol-beer-details-main > .ol-card:last-child:not(.ol-beer-hero) { order: 3; }
+.ol-beer-about { order: 2; }
+.ol-beer-trade-stats { order: 3; }
+.ol-beer-details-main > .ol-card:last-child:not(.ol-beer-hero):not(.ol-beer-about) { order: 4; }
 .ol-beer-identity { display: flex; align-items: center; gap: 18px; }
 .ol-beer-identity img { width: 82px; height: 94px; object-fit: contain; flex-shrink: 0; }
 .ol-beer-identity h2 { font-size: clamp(1.5rem, 2.5vw, 2.2rem); line-height: 1.15; margin: 5px 0; }
@@ -1423,7 +1424,7 @@
 @media (min-width: 1024px) {
   .ol-beer-hero { grid-column: 1; grid-row: 1; }
   .ol-beer-details-layout > .ol-detail { grid-column: 2; grid-row: 1; }
-  .ol-beer-trade-stats, .ol-beer-details-main > .ol-card:last-child:not(.ol-beer-hero) { grid-column: 1 / -1; }
+  .ol-beer-about, .ol-beer-trade-stats, .ol-beer-details-main > .ol-card:last-child:not(.ol-beer-hero) { grid-column: 1 / -1; }
   .ol-beer-trade-stats .ol-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 639px) {
@@ -1504,7 +1505,8 @@
   min-height: 38px;
 }
 .olbors .ol-ranking-row > span:nth-child(3) { overflow-wrap: anywhere; }
-.olbors .ol-ranking-row strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.olbors .ol-ranking-list .ol-ranking-row { display: grid; width: 100%; }
+.olbors .ol-ranking-row strong { grid-column: 4; justify-self: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .olbors .ol-ranking-place { text-align: center; color: var(--text-secondary); font-weight: 700; }
 .olbors .ol-gift-origin, .olbors .ol-checkout-person small { display: block; margin-top: 2px; color: var(--text-secondary); }
 .olbors .ol-beer-rules { min-width: 0; display: grid; gap: 10px; padding: 10px; margin: 12px 0; border: 1px solid var(--border); border-radius: 10px; }

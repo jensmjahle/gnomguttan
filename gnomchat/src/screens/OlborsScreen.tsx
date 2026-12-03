@@ -38,8 +38,12 @@ type Customer = { id: string; uid?: number; avatarUpdatedAt?: number; name: stri
 type Tx = { id: string; beer_name: string; customer_name: string; qty: number; volume_ml: number; unit_price: number; total_price?: number; customer_id: string; created_at: string; buyer_customer_id?: string | null; buyer_name?: string | null };
 type Exchange = { id: string; name: string; status: 'draft' | 'live' | 'closed' | string; currency: string; adminUids: number[]; image_url?: string; maxUnitsPerPurchase?: number; checkoutRevision?: string; historySampleAt?: string | null; version?: number; superOffer?: { id: string; beerId: string; price: number } | null; marketEvent?: { id: string; type: 'crash' | 'surge'; percent: number; ends_at: string } | null };
 type Snapshot = { event: Exchange; beers: Beer[]; customers: Customer[]; transactions: Tx[]; isAdmin: boolean; myCustomerId: string | null;
-  summary?: { quantity: number; liters: number; spend: number; participants: number; favorite?: { name: string; fans: number } | null; explorer?: { name: string; variety: number } | null; personal?: { quantity: number; liters: number; spend: number; variety: number } | null } | null;
+  summary?: ClosedSummary | null;
 };
+type SummaryBeer = { id: string; name: string; quantity: number; liters: number; spend: number; fans: number };
+type SummaryTrade = { beerId: string; beer: string; customerId: string; customer: string; pricePerLiter: number };
+type SummaryTotals = { transactions: number; quantity: number; liters: number; spend: number; variety: number; averagePrice: number | null; beers: SummaryBeer[]; bestTrade: SummaryTrade | null };
+type ClosedSummary = SummaryTotals & { participants: number; buyers: number; favorite: SummaryBeer | null; explorer: { name: string; variety: number } | null; personal: SummaryTotals | null };
 type Quote = { id: string; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; total: number; superOfferApplied: boolean; recipientId?: string | null; recipientAdjustment?: number; adjustedSubtotal?: number };
 
 type PricePoint = { updated_at: string; new_price: number; old_price: number };
@@ -132,7 +136,7 @@ function PriceHistory({ exchangeId, beer, version, currency }: { exchangeId: str
   const { tokens } = useTheme();
   const { width } = useWindowDimensions();
   const chartWidth = Math.max(180, width - 64);
-  const [period, setPeriod] = useState<'hour' | 'all'>('all');
+  const [period, setPeriod] = useState<'hour' | 'threeHours' | 'today' | 'all'>('all');
   const path = `/olbors/${exchangeId}/beers/${beer.id}`;
   const history = useQuery({
     queryKey: ['olbors', exchangeId, 'beer-history', beer.id],
@@ -161,7 +165,7 @@ function PriceHistory({ exchangeId, beer, version, currency }: { exchangeId: str
     const last = series[series.length - 1]!;
     const first = series[0]!;
     const end = Math.max(last.at, Date.now());
-    const start = period === 'hour' ? end - 3_600_000 : first.at - 1;
+    const start = period === 'hour' ? end - 3_600_000 : period === 'threeHours' ? end - 10_800_000 : period === 'today' ? new Date(end).setHours(0, 0, 0, 0) : first.at - 1;
     const prior = series.filter((point) => point.at < start).pop();
     const startPrice = prior?.price ?? (Number.isFinite(first.old) ? first.old : first.price);
     const selected = [{ at: start, price: startPrice }, ...series.filter((point) => point.at >= start), { at: end, price: beer.current_price }];
@@ -180,8 +184,7 @@ function PriceHistory({ exchangeId, beer, version, currency }: { exchangeId: str
         <Card>
           <View style={styles.line}><T weight={800}>Prisutvikling</T><T size={12} muted>{currency}/L</T></View>
           <View style={styles.wrap}>
-            <Chip label="Alt" selected={period === 'all'} onPress={() => setPeriod('all')} />
-            <Chip label="Siste time" selected={period === 'hour'} onPress={() => setPeriod('hour')} />
+            {([{ key: 'hour', title: 'Siste time' }, { key: 'threeHours', title: 'Siste 3 timer' }, { key: 'today', title: 'I dag' }, { key: 'all', title: 'Hele børsen' }] as const).map(({ key, title }) => <Chip key={key} label={title} selected={period === key} onPress={() => setPeriod(key)} />)}
           </View>
           {history.isPending ? <Loading label="Henter prisgraf …" /> : history.isError ? <ErrorBox message={errorText(history.error)} onRetry={() => void history.refetch()} /> : points.length >= 2 ? (
             <View accessible accessibilityLabel={`Prisgraf, gjeldende pris ${money(beer.current_price)} ${currency} per liter`}>
@@ -222,7 +225,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const { tokens } = useTheme();
   const currency = snapshot.event.currency;
   const max = snapshot.event.maxUnitsPerPurchase ?? 1;
-  const [mode, setMode] = useState<'checkout' | 'details'>('checkout');
+  const [mode, setMode] = useState<'checkout' | 'details'>(snapshot.event.status === 'live' && beer.active ? 'checkout' : 'details');
   const [volume, setVolume] = useState(beer.volumes.find((entry) => entry.stock !== 0)?.volume_ml ?? beer.volumes[0]?.volume_ml ?? 0);
   const [qty, setQty] = useState(1);
   const [buyForOthers, setBuyForOthers] = useState(false);
@@ -449,6 +452,34 @@ function Purchases({ exchangeId, customerId, version, currency, title = 'Kjøpsh
   );
 }
 
+function EventResults({ summary, currency, onBeer, onHistory }: { summary: ClosedSummary; currency: string; onBeer: (id: string) => void; onHistory: () => void }) {
+  const metrics = (totals: SummaryTotals) => <>
+    <T>{totals.quantity} serveringer · {money(totals.liters)} L · {money(totals.spend)} {currency}</T>
+    <T size={13} muted>{totals.transactions} kjøp · {totals.variety} ulike varer{totals.averagePrice == null ? '' : ` · ${money(totals.averagePrice)} ${currency}/L i snitt`}</T>
+  </>;
+  return <>
+    <Card>
+      <T weight={800}>Børsen i tall</T>
+      {metrics(summary)}
+      <T size={13} muted>{summary.buyers} handlet · {summary.participants} deltakere totalt</T>
+      <Button small variant="secondary" title="Se hele kjøpshistorikken" onPress={onHistory} />
+    </Card>
+    {summary.personal && <Card>
+      <T weight={800}>Din børs</T>
+      {metrics(summary.personal)}
+      {summary.personal.beers[0] && <Row title="Ditt favorittøl" subtitle={summary.personal.beers[0].name} onPress={() => onBeer(summary.personal!.beers[0]!.id)} />}
+      {summary.personal.bestTrade && <Row title="Ditt beste kupp" subtitle={`${summary.personal.bestTrade.beer} · ${money(summary.personal.bestTrade.pricePerLiter)} ${currency}/L`} onPress={() => onBeer(summary.personal!.bestTrade!.beerId)} />}
+    </Card>}
+    <Section title="Kveldens kåringer">
+      {summary.favorite && <Row title="Publikumsfavoritten" subtitle={`${summary.favorite.name} · ${summary.favorite.fans} kjøpere`} onPress={() => onBeer(summary.favorite!.id)} />}
+      {summary.beers[0] && <Row title="Bestselgeren" subtitle={`${summary.beers[0].name} · ${summary.beers[0].quantity} serveringer`} onPress={() => onBeer(summary.beers[0]!.id)} />}
+      {summary.explorer && <Row title="Smakseventyreren" subtitle={`${summary.explorer.name} · ${summary.explorer.variety} ulike varer`} chevron={false} />}
+      {summary.bestTrade && <Row title="Børsens beste kupp" subtitle={`${summary.bestTrade.customer} · ${summary.bestTrade.beer} · ${money(summary.bestTrade.pricePerLiter)} ${currency}/L`} onPress={() => onBeer(summary.bestTrade!.beerId)} />}
+      {!summary.transactions && <T muted>Ingen kjøp ble registrert på børsen.</T>}
+    </Section>
+  </>;
+}
+
 function ParticipantStats({ customer, currency }: { customer: Customer; currency: string }) {
   return (
     <>
@@ -554,14 +585,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
         <>
           {!live ? <T muted>{data.event.status === 'draft' ? 'Børsen er ikke åpnet ennå.' : 'Børsen er stengt.'}</T> : null}
           <View style={styles.line}><T weight={800} size={22}>Marked</T><T size={12} muted>{beers.filter(({ active }) => active).length} varer</T></View>
-          {data.summary ? (
-            <Card>
-              <T weight={800}>Sluttresultat</T>
-              <T>{data.summary.quantity} serveringer · {money(data.summary.liters)} L · {money(data.summary.spend)} {data.event.currency}</T>
-              <T size={13} muted>{data.summary.participants} deltagere{data.summary.favorite ? ` · Mest populær: ${data.summary.favorite.name}` : ''}</T>
-              {data.summary.explorer ? <T size={13} muted>Flest ulike: {data.summary.explorer.name} ({data.summary.explorer.variety})</T> : null}
-            </Card>
-          ) : null}
+          {data.summary && <EventResults summary={data.summary} currency={data.event.currency} onBeer={(id) => setBuying(beers.find((beer) => beer.id === id) ?? null)} onHistory={() => goTo('history')} />}
           {data.event.marketEvent ? (
             <Card>
               <T weight={800}>{data.event.marketEvent.type === 'crash' ? 'Børscrash · −' : 'Prisboom · +'}{data.event.marketEvent.percent} %</T>

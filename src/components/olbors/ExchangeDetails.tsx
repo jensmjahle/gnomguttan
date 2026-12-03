@@ -294,7 +294,10 @@ export function BeerDetails({
         <strong className="ol-beer-hero-price">{money(beer.current_price)} <small>kr/l</small></strong>
         {beer.fixed_price ? <p className="ol-beer-hero-change">Fast pris<small>Ølet følger ikke børsreglene.</small></p> : <p className={`ol-beer-hero-change ${change >= 0 ? "ol-up" : "ol-down"}`}>{change >= 0 ? "+" : ""}{money(changePercent)} % ({money(change)} kr/l)<small>i valgt periode</small></p>}
         <button className="ol-beer-detail-buy" disabled={!canBuy} onClick={onBuy}>Kjøp {beer.name}</button>
-        {beer.description && <><h3>Om ølet</h3><p>{beer.description}</p></>}
+      </section>
+      <section className="ol-card ol-beer-about">
+        <h2>Om ølet</h2>
+        {beer.description && <p>{beer.description}</p>}
         <div className="ol-beer-facts">
           <span>{beer.abv}% ABV</span>
           {beer.ibu > 0 && <span>{beer.ibu} IBU</span>}
