@@ -1,9 +1,9 @@
 {
   "android": {
-    "version": "1.0.4-alpha.1",
-    "tag": "android-v1.0.4-alpha.1",
+    "version": "1.0.5-alpha.1",
+    "tag": "android-v1.0.5-alpha.1",
     "stage": "alpha",
-    "date": "2026-12-03T20:24:52.432Z"
+    "date": "2026-12-03T23:50:14.720Z"
   },
   "web": {
     "version": "0.7.8",
