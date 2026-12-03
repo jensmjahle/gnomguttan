@@ -547,7 +547,7 @@ export function createCommentService({
       }
       const context = threadContext({ ...ctx, feedItem: ctx.feedItem ?? feedItems[0] });
       for (const [type, recipients] of recipientsByType) {
-        void notify({
+        await notify({
           type,
           recipients,
           actor,
@@ -673,7 +673,7 @@ export function createCommentService({
 
     await commit(ctx, user);
     broadcastFeedEvent({ __type: 'comment_added', thread: ctx.thread, comment });
-    void onCommentActivity(ctx, { actor: user, commentId: comment.id, newMentionUids: mentions.map((m) => m.uid), snippet: text });
+    await onCommentActivity(ctx, { actor: user, commentId: comment.id, newMentionUids: mentions.map((m) => m.uid), snippet: text });
     return { status: 201, body: comment };
   }
 
@@ -697,7 +697,7 @@ export function createCommentService({
       .filter((mention) => !(existing.mentions ?? []).some((previous) => previous.uid === mention.uid))
       .map((mention) => mention.uid);
     if (addedMentionUids.length > 0) {
-      void onCommentActivity(ctx, { actor: user, commentId, newMentionUids: addedMentionUids, snippet: text, onlyUids: addedMentionUids });
+      await onCommentActivity(ctx, { actor: user, commentId, newMentionUids: addedMentionUids, snippet: text, onlyUids: addedMentionUids });
     }
     return { body: { ...existing, ...patch } };
   }
@@ -775,7 +775,9 @@ export function createCommentService({
     }
     await commit(ctx, user);
     broadcastFeedEvent({ __type: 'reply_added', thread: ctx.thread, commentId, reply });
-    void onCommentActivity(ctx, {
+    // Finish creating reply notifications before acknowledging the write. A caller
+    // may immediately delete this reply, which must remove those notifications.
+    await onCommentActivity(ctx, {
       actor: user,
       commentId: reply.id,
       parentAuthorUid: parent.author.uid,
@@ -809,7 +811,7 @@ export function createCommentService({
       .filter((mention) => !(existing.mentions ?? []).some((previous) => previous.uid === mention.uid))
       .map((mention) => mention.uid);
     if (addedMentionUids.length > 0) {
-      void onCommentActivity(ctx, { actor: user, commentId: replyId, newMentionUids: addedMentionUids, snippet: text, onlyUids: addedMentionUids });
+      await onCommentActivity(ctx, { actor: user, commentId: replyId, newMentionUids: addedMentionUids, snippet: text, onlyUids: addedMentionUids });
     }
     return { body: { ...existing, ...patch } };
   }
@@ -858,7 +860,7 @@ export function createCommentService({
     const fresh = await requireComment(ctx, commentId);
     const reactions = (replyId ? requireReply(fresh, replyId) : fresh).reactions ?? {};
     broadcastFeedEvent({ __type: 'comment_updated', thread: ctx.thread, commentId, ...(replyId ? { replyId } : {}), patch: { reactions } });
-    if (!hasReacted) void notifyReaction(ctx, user, target, replyId ?? commentId, emoji);
+    if (!hasReacted) await notifyReaction(ctx, user, target, replyId ?? commentId, emoji);
     return { body: { reactions } };
   }
 

@@ -110,6 +110,7 @@ test('comment lifecycle edge cases', async (t) => {
   const directed = [];
   const sendFeedEventToUsers = (uids, data) => directed.push({ uids, data });
   const notifications = createNotificationService({ getDatabase: async () => db, sendFeedEventToUsers });
+  let beforeNotify = async () => {};
   const comments = createCommentService({
     getDatabase: async () => db,
     normalizeComment: normalizeCommunityEventComment,
@@ -124,7 +125,7 @@ test('comment lifecycle edge cases', async (t) => {
     queueMatrixEventChange: async () => {},
     broadcastFeedEvent: (data) => broadcasts.push(data),
     sendFeedEventToUsers,
-    notify: notifications.notify,
+    notify: async (input) => { await beforeNotify(input); await notifications.notify(input); },
     removeNotificationsForComments: notifications.removeForComments,
     botApiKey: 'bot-key',
     vocechatHost: `http://127.0.0.1:${vocechat.address().port}`,
@@ -215,6 +216,32 @@ test('comment lifecycle edge cases', async (t) => {
     const last = broadcasts.at(-1);
     assert.deepEqual([last.__type, last.commentId, last.replyId], ['comment_deleted', parent.id, undefined]);
     await waitFor(async () => (await notificationsOf(3)).filter((n) => n.type === 'reply').length === 0);
+  });
+
+  await t.test('reply creation finishes its notification before an immediate delete can run', async () => {
+    const comment = (await call('POST', feed, 3, { text: 'Notification ordering' })).body;
+    let release;
+    let entered;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const started = new Promise((resolve) => { entered = resolve; });
+    beforeNotify = async ({ type }) => {
+      if (type === 'reply') { entered(); await gate; }
+    };
+    let responded = false;
+    const pending = call('POST', `${feed}/${comment.id}/replies`, 4, { text: 'Delete me immediately' })
+      .then((response) => { responded = true; return response; });
+    try {
+      await started;
+      await settle(50);
+      assert.equal(responded, false, 'the response must wait for the notification write');
+    } finally {
+      release();
+      beforeNotify = async () => {};
+    }
+    const reply = (await pending).body;
+    assert.equal((await call('DELETE', `${feed}/${comment.id}/replies/${reply.id}`, 4)).status, 204);
+    assert.equal((await notificationsOf(3)).some((n) => n.target.commentId === reply.id), false);
+    await call('DELETE', `${feed}/${comment.id}`, 3);
   });
 
   await t.test('a comment without replies is hard-deleted; acting on it afterwards is 404', async () => {
