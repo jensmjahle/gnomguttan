@@ -254,6 +254,13 @@ export interface EventResponse {
   respondedAt: number;
 }
 
+export interface CommunityEventGuest {
+  id: string;
+  name: string;
+  addedBy: number;
+  createdAt: number;
+}
+
 export interface CommunityEvent {
   id: string;
   title: string;
@@ -264,6 +271,7 @@ export interface CommunityEvent {
   createdAt: number;
   createdBy: CommunityEventPerson;
   responses: EventResponse[];
+  guests?: CommunityEventGuest[];
   status?: CommunityEventStatus;
   updatedAt?: number;
   publishedAt?: number;

@@ -24,6 +24,7 @@ import { storeEvent, useCommunityEvent } from '@/data/events';
 import { BLOCKED_MESSAGE, hasBlockingObligation } from '@/data/obligations';
 import { CommentSection } from '@/components/comments/CommentSection';
 import {
+  addCommunityEventGuest,
   respondToCommunityEvent,
   saveCommunityEvent,
 } from '@/services/communityEvents';
@@ -137,6 +138,8 @@ export function EventDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [guestOpen, setGuestOpen] = useState(false);
+  const [guestName, setGuestName] = useState('');
   const [historyView, setHistoryView] = useState(true);
 
   const [todoTitle, setTodoTitle] = useState('');
@@ -198,6 +201,25 @@ export function EventDetailScreen() {
     const responded = new Set(event?.responses.map((response) => response.uid) ?? []);
     return users.filter((person) => !responded.has(person.uid));
   }, [event?.responses, users]);
+
+  async function addGuest() {
+    if (!event || !user || busy || !guestName.trim()) return;
+    setBusy('guest');
+    setError('');
+    try {
+      setEvent(await addCommunityEventGuest(event.id, guestName.trim()));
+      setGuestName('');
+      setGuestOpen(false);
+    } catch {
+      setError('Kunne ikke legge til gjesten. Prøv igjen.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const guestChips = event?.guests?.map((guest) => (
+    <Text key={guest.id} style={{ color: tokens.textSecondary, fontFamily: font(500), fontSize: 12 }}>{guest.name} · Gjest</Text>
+  ));
 
   const persist = useCallback(async (patch: Partial<CommunityEventInput>, action = 'save') => {
     if (!event || busy) return null;
@@ -377,6 +399,18 @@ export function EventDetailScreen() {
 
         {!showHistory ? (
           <Section title="Påmelding">
+            {user && event.status === 'published' ? (
+              <View style={{ gap: 10 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Legg til gjest" onPress={() => setGuestOpen(open => !open)} disabled={Boolean(busy)} style={{ alignSelf: 'flex-end', padding: 8 }}>
+                  <Ionicons name="add-circle-outline" size={28} color={tokens.accent} />
+                </Pressable>
+                {guestOpen ? <>
+                  <Text style={{ color: tokens.textSecondary }}>Navn på gjest</Text>
+                  <TextInput accessibilityLabel="Navn på gjest" autoFocus maxLength={100} value={guestName} onChangeText={setGuestName} placeholder="Skriv navn" placeholderTextColor={tokens.textMuted} editable={!busy} onSubmitEditing={() => void addGuest()} style={{ color: tokens.textPrimary, borderColor: tokens.border, borderWidth: 1, borderRadius: radius.md, padding: 12 }} />
+                  <SmallButton label="Legg til" active onPress={() => void addGuest()} disabled={Boolean(busy) || !guestName.trim()} />
+                </> : null}
+              </View>
+            ) : null}
             <View style={styles.rsvpRow}>
               {RSVP_OPTIONS.map((option) => (
                 <SmallButton key={option.value} label={option.label} active={myResponse === option.value} onPress={() => void respond(option.value)} disabled={Boolean(busy)} />
@@ -384,9 +418,10 @@ export function EventDetailScreen() {
             </View>
             {RSVP_OPTIONS.map((option) => (
               <View key={option.value} style={styles.participantGroup}>
-                <Text style={[styles.label, { color: tokens.textSecondary, fontFamily: font(600) }]}>{option.label} ({participants[option.value].length})</Text>
+                <Text style={[styles.label, { color: tokens.textSecondary, fontFamily: font(600) }]}>{option.label} ({participants[option.value].length + (option.value === 'coming' ? event.guests?.length ?? 0 : 0)})</Text>
                 <View style={styles.rowWrap}>
-                  {participants[option.value].length ? participants[option.value].map((person) => <PersonChip key={person.uid} person={person} />) : <Text style={{ color: tokens.textMuted, fontFamily: font(400), fontSize: 12 }}>Ingen</Text>}
+                  {participants[option.value].length || (option.value === 'coming' && event.guests?.length) ? participants[option.value].map((person) => <PersonChip key={person.uid} person={person} />) : <Text style={{ color: tokens.textMuted, fontFamily: font(400), fontSize: 12 }}>Ingen</Text>}
+                  {option.value === 'coming' ? guestChips : null}
                 </View>
               </View>
             ))}
@@ -399,7 +434,7 @@ export function EventDetailScreen() {
           </Section>
         ) : (
           <Section title="Deltok">
-            <View style={styles.rowWrap}>{participants.coming.map((person) => <PersonChip key={person.uid} person={person} />)}</View>
+            <View style={styles.rowWrap}>{participants.coming.map((person) => <PersonChip key={person.uid} person={person} />)}{guestChips}</View>
           </Section>
         )}
 

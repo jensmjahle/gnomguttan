@@ -190,6 +190,7 @@ export function normalizeCommunityEvent(value: unknown): CommunityEvent {
     createdAt,
     createdBy: normalizePerson(raw?.createdBy),
     responses,
+    guests: Array.isArray(raw?.guests) ? raw.guests : [],
     status: raw?.status === 'draft' ? 'draft' : 'published',
     updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : createdAt,
     publishedAt: typeof raw?.publishedAt === 'number' ? raw.publishedAt : undefined,
@@ -260,4 +261,8 @@ export async function respondToCommunityEvent(
   return normalizeCommunityEvent(
     await appApi.post<CommunityEvent>(`/community-events/${eventId}/respond`, { status }),
   );
+}
+
+export async function addCommunityEventGuest(eventId: string, name: string): Promise<CommunityEvent> {
+  return normalizeCommunityEvent(await appApi.post<CommunityEvent>(`/community-events/${eventId}/guests`, { name }));
 }

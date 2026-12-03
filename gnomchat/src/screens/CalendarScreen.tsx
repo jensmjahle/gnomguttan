@@ -157,7 +157,7 @@ export function CalendarScreen() {
   const renderEvent = ({ item }: { item: CommunityEvent }) => {
     const myStatus = item.responses.find((response) => response.uid === user?.uid)?.status;
     const counts = {
-      coming: item.responses.filter((response) => response.status === 'coming').length,
+      coming: item.responses.filter((response) => response.status === 'coming').length + (item.guests?.length ?? 0),
       maybe: item.responses.filter((response) => response.status === 'maybe').length,
     };
     return (

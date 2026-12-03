@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/hooks/useAuth';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
 import {
+  addCommunityEventGuest,
   loadCommunityEvent,
   respondToCommunityEvent,
   saveCommunityEvent,
@@ -272,6 +273,10 @@ export function CommunityEventDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [guestComposerOpen, setGuestComposerOpen] = useState(false);
+  const [guestName, setGuestName] = useState('');
+  const [guestBusy, setGuestBusy] = useState(false);
+  const [guestError, setGuestError] = useState('');
   const [commentText, setCommentText] = useState('');
   const [commentImage, setCommentImage] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -414,7 +419,7 @@ export function CommunityEventDetailPage() {
     }
 
     return {
-      coming: event.responses.filter((response) => response.status === 'coming').length,
+      coming: event.responses.filter((response) => response.status === 'coming').length + (event.guests?.length ?? 0),
       maybe: event.responses.filter((response) => response.status === 'maybe').length,
       cannot: event.responses.filter((response) => response.status === 'cannot').length,
     };
@@ -505,6 +510,21 @@ export function CommunityEventDetailPage() {
       return null;
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleAddGuest() {
+    if (!event || !user || guestBusy || !guestName.trim()) return;
+    setGuestBusy(true);
+    setGuestError('');
+    try {
+      setEvent(await addCommunityEventGuest(event.id, guestName.trim()));
+      setGuestName('');
+      setGuestComposerOpen(false);
+    } catch {
+      setGuestError('Kunne ikke legge til gjesten. Prøv igjen.');
+    } finally {
+      setGuestBusy(false);
     }
   }
 
@@ -1893,6 +1913,19 @@ export function CommunityEventDetailPage() {
               <section className={styles.sideCard} ref={rsvpCardRef}>
                 <div className={styles.sideCardHeader}>
                   <h2 className={styles.sideTitle}>{showHistory ? 'Deltatt' : 'Påmelding'}</h2>
+                  {!showHistory && user && event.status === 'published' && (
+                    <button
+                      type="button"
+                      className={styles.guestAddButton}
+                      aria-label="Legg til gjest"
+                      title="Legg til gjest"
+                      aria-expanded={guestComposerOpen}
+                      onClick={() => setGuestComposerOpen((open) => !open)}
+                      disabled={guestBusy}
+                    >
+                      +
+                    </button>
+                  )}
                 </div>
                 <div className={styles.sideCardBody}>
                   {!showHistory && (
@@ -1915,21 +1948,36 @@ export function CommunityEventDetailPage() {
                     </div>
                   )}
 
+                  {guestComposerOpen && !showHistory && (
+                    <form className={styles.guestForm} onSubmit={(e) => { e.preventDefault(); void handleAddGuest(); }}>
+                      <label htmlFor="guest-name">Navn på gjest</label>
+                      <input id="guest-name" className={styles.input} autoFocus required maxLength={100} value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Skriv navn" disabled={guestBusy} />
+                      <Button type="submit" size="sm" loading={guestBusy} disabled={!guestName.trim()}>Legg til</Button>
+                      <p className={styles.cardHint}>Gjesten telles med blant de som kommer.</p>
+                      {guestError && <p role="alert">{guestError}</p>}
+                    </form>
+                  )}
                   <div className={styles.participantGroups}>
                     {(showHistory ? RSVP_OPTIONS.filter((option) => option.value !== 'cannot') : RSVP_OPTIONS).map((option) => (
                       <div key={option.value} className={styles.participantGroup}>
                         <div className={styles.participantGroupTitle}>
                           {showHistory && option.value === 'coming' ? 'Deltok' : option.label}{' '}
-                          <span>({participantsByStatus[option.value].length})</span>
+                          <span>({participantsByStatus[option.value].length + (option.value === 'coming' ? event.guests?.length ?? 0 : 0)})</span>
                         </div>
                         <div className={styles.participantList}>
-                          {participantsByStatus[option.value].length === 0 ? (
+                          {participantsByStatus[option.value].length === 0 && (option.value !== 'coming' || !event.guests?.length) ? (
                             <span className={styles.emptyTiny}>Ingen</span>
                           ) : (
                             participantsByStatus[option.value].map((person) => (
                               <EventPersonChip key={person.uid} person={person} usersByUid={usersByUid} />
                             ))
                           )}
+                          {option.value === 'coming' && event.guests?.map((guest) => (
+                            <span key={guest.id} className={styles.personChip} title="Gjest">
+                              <Avatar name={guest.name} size="sm" />
+                              <span>{guest.name} <small>· Gjest</small></span>
+                            </span>
+                          ))}
                         </div>
                       </div>
                     ))}

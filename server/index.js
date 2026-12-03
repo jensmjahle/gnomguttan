@@ -587,8 +587,10 @@ appApi.put('/community-events/:eventId', async (req, res) => {
 
   if (existing) {
     // Leave comments alone unless they were sent, so concurrent comment writes aren't overwritten.
-    const { comments: _comments, ...eventWithoutComments } = event;
-    await eventsCollection.updateOne({ id: eventId }, { $set: hasCommentsPayload ? event : eventWithoutComments });
+    // Guest additions are also written separately and must survive concurrent edits.
+    const { guests: _guests, ...eventWithoutGuests } = event;
+    const { comments: _comments, ...eventWithoutComments } = eventWithoutGuests;
+    await eventsCollection.updateOne({ id: eventId }, { $set: hasCommentsPayload ? eventWithoutGuests : eventWithoutComments });
   } else {
     await eventsCollection.insertOne(event);
   }
@@ -653,6 +655,35 @@ async function removeEventFromFeed(db, event) {
 
   for (const feedItemId of feedItemIds) broadcastFeedEvent({ __type: 'feed_item_removed', feedItemId });
 }
+
+// Guests are separate from member RSVPs: they have no account or reminder obligations.
+appApi.post('/community-events/:eventId/guests', async (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  if (!name || name.length > 100) {
+    res.status(400).json({ error: 'Navnet må være mellom 1 og 100 tegn.' });
+    return;
+  }
+  const db = await getDatabase();
+  const collection = db.collection(COLLECTIONS.events);
+  const existing = await collection.findOne({ id: req.params.eventId });
+  const event = existing ? sanitizeEventDocument(existing) : null;
+  if (!event || event.status !== 'published' || !canUserViewCommunityEvent(event, req.currentUser)) {
+    res.status(404).json({ error: 'Event not found.' });
+    return;
+  }
+  const guest = { id: randomUUID(), name, addedBy: req.currentUser.uid, createdAt: Date.now() };
+  // Push atomically so simultaneous additions cannot overwrite each other.
+  const updated = await collection.findOneAndUpdate(
+    { id: event.id, $or: [{ status: 'published' }, { status: { $exists: false } }] },
+    { $push: { guests: guest }, $set: { updatedAt: Date.now() } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) {
+    res.status(404).json({ error: 'Event not found.' });
+    return;
+  }
+  res.status(201).json(sanitizeEventDocument(updated));
+});
 
 appApi.post('/community-events/:eventId/respond', async (req, res) => {
   const { eventId } = req.params;
@@ -1464,6 +1495,7 @@ function normalizeCommunityEventDocument(document) {
     createdAt,
     createdBy: normalizeCommunityEventPerson(document?.createdBy),
     responses,
+    guests: Array.isArray(document?.guests) ? document.guests : [],
     status: normalizeCommunityEventStatus(document?.status, 'published'),
     updatedAt: Number.isFinite(Number(document?.updatedAt)) ? Number(document.updatedAt) : createdAt,
     publishedAt: Number.isFinite(Number(document?.publishedAt)) ? Number(document.publishedAt) : undefined,

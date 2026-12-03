@@ -2080,3 +2080,17 @@
   font-size: 13px;
   color: var(--text-secondary);
 }
+.guestAddButton {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-color, #444);
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+.guestAddButton:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.guestForm { display: grid; gap: 10px; margin-bottom: 20px; }
