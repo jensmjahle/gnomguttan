@@ -1722,17 +1722,21 @@
 @media (max-width: 639px) {
   /* A size change must not be mistaken for the user scrolling in the other direction. */
   .olbors:not(.ol-kiosk):has(> .ol-tabs) { overflow-anchor: none; }
+  .olbors:not(.ol-kiosk) > .ol-tabs { transition: padding-block 180ms ease; }
+  .olbors:not(.ol-kiosk) > .ol-tabs[data-compact] { padding-block: 1px; }
   .olbors:not(.ol-kiosk) > .ol-tabs > button { min-height: 52px; transition: min-height 180ms ease, gap 180ms ease; }
   .olbors > .ol-tabs .ol-tab-label {
     display: block; max-width: 100%; block-size: 1.3em; overflow: hidden; line-height: 1.15;
     opacity: 1; transform: translateY(0);
     transition: block-size 180ms ease, opacity 150ms ease, transform 180ms ease;
   }
-  .olbors:not(.ol-kiosk) > .ol-tabs[data-compact] > button { min-height: 44px; gap: 0; }
+  .olbors:not(.ol-kiosk) > .ol-tabs[data-compact] > button { min-height: 38px; gap: 0; }
   .olbors > .ol-tabs[data-compact] .ol-tab-label { block-size: 0; opacity: 0; transform: translateY(-3px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .olbors:not(.ol-kiosk) > .ol-tabs > button, .olbors > .ol-tabs .ol-tab-label { transition: none; }
+  .olbors:not(.ol-kiosk) > .ol-tabs,
+  .olbors:not(.ol-kiosk) > .ol-tabs > button,
+  .olbors > .ol-tabs .ol-tab-label { transition: none; }
 }
 
 @media (max-width: 639px) {
