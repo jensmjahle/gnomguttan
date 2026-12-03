@@ -1,3 +1,4 @@
+import { CAN_OUTLINE, volumeIllustration } from "@/utils/olborsVolume";
 import { useEffect, useMemo, useState, type PointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { CustomerAvatar } from "./CustomerAvatar";
@@ -91,9 +92,11 @@ export function PriceChart({ history }: { history: HistoryPoint[] }) {
     [history],
   );
   if (!points.length) return <p>Ingen prisendringer ennå.</p>;
-  const low = points.reduce((value, point) => Math.min(value, point.price), Infinity),
-    high = points.reduce((value, point) => Math.max(value, point.price), -Infinity),
-    span = Math.max(1, high - low),
+  const minPrice = points.reduce((value, point) => Math.min(value, point.price), Infinity);
+  const maxPrice = points.reduce((value, point) => Math.max(value, point.price), -Infinity);
+  const flatPad = minPrice === maxPrice ? Math.max(Math.abs(minPrice) * .025, 1) : 0;
+  const low = Math.max(0, minPrice - flatPad), high = maxPrice + flatPad,
+    span = Math.max(Number.EPSILON, high - low),
     first = points[0].timestamp,
     last = points[points.length - 1].timestamp;
   const width = mobile ? 400 : 720;
@@ -146,7 +149,7 @@ export function PriceChart({ history }: { history: HistoryPoint[] }) {
           stroke="var(--accent)"
           strokeWidth="3"
         />
-        {(mobile ? [0, 1] : [0, 1, 2, 3]).map((i) => {
+        {(first === last ? [0] : mobile ? [0, 1] : [0, 1, 2, 3]).map((i) => {
           const ts = first + ((last - first) * i) / (mobile ? 1 : 3);
           return (
             <text
@@ -230,7 +233,9 @@ export function BeerDetails({
   history,
   stats,
   onBuy,
-  canBuy,
+  busy,
+  notForSale,
+  endsAt,
   customers,
 }: {
   eventId: string;
@@ -251,19 +256,20 @@ export function BeerDetails({
   history: HistoryPoint[];
   stats: BeerStats | null;
   onBuy: () => void;
-  canBuy: boolean;
+  busy: boolean;
+  notForSale?: string;
+  endsAt?: string | null;
   customers: { id: string; name: string; profile_image_url?: string }[];
 }) {
   const [range, setRange] = useState("all");
-  const since =
-    range === "day"
-      ? new Date().setHours(0, 0, 0, 0)
-      : Date.now() - (range === "1h" ? 1 : 3) * 3600000;
-  const recent = history.filter(
-    (p) => range === "all" || Date.parse(p.updated_at) >= since,
-  );
-  const prior = range === "all" ? undefined : history.filter((p) => Date.parse(p.updated_at) < since).slice(-1)[0];
-  const filtered = prior && recent.length ? [{ ...prior, updated_at: new Date(since).toISOString() }, ...recent] : recent;
+  const end = endsAt ? Date.parse(endsAt) : Date.now();
+  const since = range === "day" ? new Date(end).setHours(0, 0, 0, 0) : end - (range === "1h" ? 1 : 3) * 3600000;
+  const chronological = history.filter((p) => Number.isFinite(Date.parse(p.updated_at))).sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  const recent = chronological.filter((p) => range === "all" || Date.parse(p.updated_at) >= since);
+  const prior = range === "all" ? undefined : chronological.filter((p) => Date.parse(p.updated_at) < since).slice(-1)[0];
+  const filtered = prior ? [{ ...prior, updated_at: new Date(since).toISOString() }, ...recent] : [...recent];
+  const latest = filtered[filtered.length - 1];
+  if (range !== "all" && latest && end > Date.parse(latest.updated_at)) filtered.push({ ...latest, updated_at: new Date(end).toISOString(), new_price: beer.current_price });
   const change = filtered.length
     ? beer.current_price - filtered[0].new_price
     : 0;
@@ -295,7 +301,7 @@ export function BeerDetails({
         <div className="ol-beer-identity"><img src={beer.image_url || defaultBeerIcon} alt={beer.name} onError={(e) => { e.currentTarget.src = defaultBeerIcon; }} /><div><span className="ol-beer-eyebrow">{beer.style || "Øl"}</span><h2>{beer.name}</h2><p>{beer.brewery}</p></div></div>
         <strong className="ol-beer-hero-price">{money(beer.current_price)} <small>kr/l</small></strong>
         {beer.fixed_price ? <p className="ol-beer-hero-change">Fast pris<small>Ølet følger ikke børsreglene.</small></p> : <p className={`ol-beer-hero-change ${change >= 0 ? "ol-up" : "ol-down"}`}>{change >= 0 ? "+" : ""}{money(changePercent)} % ({money(change)} kr/l)<small>i valgt periode</small></p>}
-        <button className="ol-beer-detail-buy" disabled={!canBuy} onClick={onBuy}>Kjøp {beer.name}</button>
+        <button className="ol-beer-detail-buy" disabled={busy || !!notForSale} onClick={onBuy}>{notForSale ?? "Kjøp øl"}</button>
       </section>
       <section className="ol-card ol-beer-about">
         <h2>Om ølet</h2>
@@ -415,6 +421,7 @@ export function CustomerDetails({
   customer: {
     name: string;
     liters: number;
+    alcoholUnits?: number;
     spend: number;
     bac: number;
     peakBac?: number | null;
@@ -437,6 +444,7 @@ export function CustomerDetails({
 }) {
   const [details, setDetails] = useState(false);
   const b = c.bacDetails;
+  const volume = volumeIllustration(c.liters);
   return (
     <>
       <section className="ol-card">
@@ -459,19 +467,20 @@ export function CustomerDetails({
           </div>
           {canEdit && <button onClick={onEdit}>Rediger profil</button>}
         </div>
-        <div className="ol-metrics">
-          <div className="ol-metric">
-            <span>Kjøpte serveringer</span>
-            <strong>{c.drinks ?? 0}</strong>
-          </div>
-          <div className="ol-metric">
-            <span>Totalt brukt</span>
-            <strong>{money(c.spend)} kr</strong>
-          </div>
-          <div className="ol-metric">
-            <span>Totalt volum</span>
-            <strong>{money(c.liters)} L</strong>
-          </div>
+        <div className="ol-profile-volume">
+          <div><h3>Registrert drikke</h3><strong>{c.liters.toLocaleString("nb-NO", { maximumFractionDigits: 2 })} L</strong></div>
+          {volume.fills.length ? <>
+            <div className="ol-profile-cans" aria-hidden="true">{volume.fills.map((fill, i) => <svg key={i} width="26" height="32" viewBox="0 0 24 24">
+              <rect x="7.2" y={17.7 - 11 * fill} width="9.6" height={11 * fill} rx="1" fill="currentColor" />
+              <path d={CAN_OUTLINE} stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" fill="none" />
+            </svg>)}{volume.overflow && <strong>{volume.overflow}</strong>}</div>
+            <p>{volume.equivalent}</p>
+          </> : <p>Ingen drikke registrert ennå.</p>}
+        </div>
+        <div className="ol-metrics ol-profile-metrics">
+          <div className="ol-metric"><span>Serveringer</span><strong>{c.drinks ?? 0}</strong></div>
+          <div className="ol-metric"><span>Barregning</span><strong>{money(c.spend)} kr</strong></div>
+          <div className="ol-metric"><span>Alkoholenheter</span><strong>{money(c.alcoholUnits ?? 0)}</strong></div>
         </div>
         {canEdit && (
           <dl className="ol-profile-facts">

@@ -8,6 +8,7 @@ import { marketSettings, marketClockDue, advanceMarketClock, startMarketEvent, e
 import { checkoutSettings, missingProfileFields, checkoutQuote, checkoutHash } from "./olbors-checkout.js";
 import { offerSettings, offerClockDue, advanceOfferClock, startSuperOffer, endSuperOffer } from "./olbors-offers.js";
 import { PROFILE_FIELD_KEYS, ProfileError, cleanProfileField, cleanProfileFields, olborsFieldsFrom, profileFieldUpdate } from "./profileFields.js";
+import { kioskRecords } from "./olbors-kiosk.js";
 const liveClients = new Map();
 const PROFILE_FIELDS = ["phone", "shoe_size", "weight", "height", "marital_status", "work_relationship", "gender", "sexual_orientation", "ethnicity", "experience_level", "profile_image_url"];
 function publishChange(id, version, kioskToken) {
@@ -261,6 +262,7 @@ async function snapshot(d, user, kiosk = false, db) {
     isAdmin: user ? isAdmin(d, user) : false,
     myCustomerId: user ? customers.find((c) => c.uid === user.uid)?.id ?? null : null,
     beerPopularity: beerPopularity(d),
+    ...(kiosk && d.status === "live" ? { kioskRecords: kioskRecords(d) } : {}),
     summary: d.status === "closed"
       ? { ...exchangeSummary(d, user ? d.customers.find((c) => c.uid === user.uid && !c.merged_into)?.id : null), customers: customers.map((c) => ({ ...c, quantity: c.drinks, variety: new Set(d.transactions.filter((t) => t.customer_id === c.id).map((t) => t.event_beer_id)).size })) }
       : null,

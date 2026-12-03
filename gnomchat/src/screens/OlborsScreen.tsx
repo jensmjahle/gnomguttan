@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import Svg, { Circle, Line, Path, Polyline } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
 import { Image } from 'expo-image';
 import * as WebBrowser from 'expo-web-browser';
 import * as Haptics from 'expo-haptics';
@@ -16,6 +16,7 @@ import { appApi, appUrl, errorText } from '@/services/appApi';
 import { useAuthStore } from '@/store/authStore';
 import { config } from '@/config';
 import { pickImage } from '@/utils/images';
+import { CAN_OUTLINE, volumeIllustration } from '@/utils/olborsVolume.generated';
 import { formatGaugeBound, hourlyGaugeChange, PRICE_GAUGE_CENTER, PRICE_GAUGE_VIEWBOX, PRICE_GAUGE_ZONES, priceGaugeNeedle } from '@/utils/olborsPriceGauge.generated';
 import { Avatar } from '@/components/Avatar';
 import { Button, Card, Chip, Divider, Empty, ErrorBox, Field, IconButton, Loading, Row, Screen, Section, T, ToggleRow, type IconName } from '@/components/ui';
@@ -52,11 +53,11 @@ type BeerTrade = { id: string; customer: string; pricePerLiter: number | null; q
 type BeerStats = { quantity: number; liters: number; lowest: number; highest: number; averagePrice: number | null; topCustomers: { id: string; name: string; quantity: number }[]; recentTrades: BeerTrade[] };
 type Rank = 'liters' | 'spend' | 'bac' | 'alcoholUnits';
 type Tab = 'market' | 'participants' | 'history' | 'top' | 'me' | 'admin';
-const rankingOptions: { key: Rank; title: string; suffix: string }[] = [
-  { key: 'liters', title: 'Mest væske', suffix: 'L' },
-  { key: 'spend', title: 'Høyeste barregning', suffix: 'kr' },
-  { key: 'bac', title: 'Estimert promille', suffix: '‰' },
-  { key: 'alcoholUnits', title: 'Alkoholenheter', suffix: 'enheter' },
+const rankingOptions: { key: Rank; title: string; short: string; suffix: string; icon: IconName }[] = [
+  { key: 'liters', title: 'Mest væske', short: 'Væske', suffix: 'L', icon: 'water-outline' },
+  { key: 'spend', title: 'Høyeste barregning', short: 'Regning', suffix: 'kr', icon: 'wallet-outline' },
+  { key: 'bac', title: 'Estimert promille', short: 'Promille', suffix: '‰', icon: 'pulse-outline' },
+  { key: 'alcoholUnits', title: 'Alkoholenheter', short: 'Enheter', suffix: 'enheter', icon: 'flask-outline' },
 ];
 const mainTabs: { key: Tab; title: string; icon: IconName }[] = [
   { key: 'market', title: 'Marked', icon: 'trending-up-outline' },
@@ -125,7 +126,7 @@ function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; on
     <Pressable accessibilityRole="button" accessibilityLabel={`${beer.name}, ${money(beer.current_price)} ${unit}. ${priceDetails}.${availability ? ` ${availability}.` : ''}`}
       accessibilityHint="Vis detaljer og kjøpsvalg" onPress={onPress}
       style={({ pressed }) => [styles.beer, { backgroundColor: pressed ? tokens.bgHover : tokens.bgCard, borderColor: tokens.border }]}>
-      {width > 355 ? beer.image_url
+      {width > 375 ? beer.image_url
         ? <Image source={{ uri: media(beer.image_url) }} style={styles.beerImage} contentFit="cover" cachePolicy="memory-disk" />
         : <View style={[styles.beerImage, { backgroundColor: tokens.accentMuted, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="beer-outline" size={22} color={tokens.accent} /></View>
         : null}
@@ -135,8 +136,7 @@ function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; on
         {availability ? <T size={11} color={tokens.error}>{availability}</T> : null}
       </View>
       <View style={styles.beerPrice}>
-        <T weight={800} size={16}>{money(beer.current_price)}</T>
-        <T size={10} muted>{unit}</T>
+        <T weight={800} size={16} numberOfLines={1}>{money(beer.current_price)} <T size={10} muted>{unit}</T></T>
         {beer.fixed_price ? <T size={10} muted>Fast pris</T>
           : <T size={10} color={changeColor}>{direction === 0 ? label : `${label} /t`}</T>}
       </View>
@@ -345,11 +345,11 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
               <IconButton icon="add-circle-outline" label="Flere" disabled={busy || qty >= remaining} onPress={() => { setError(''); setQty(qty + 1); }} />
             </View>
           ) : null}
-          {beer.allow_buy_for_others && recipients.length > 0 ? (
+          {beer.allow_buy_for_others ? (
             <>
               <View style={[styles.wrap, { gap: 6 }]}>
                 {[false, true].map((gift) => (
-                  <Pressable key={String(gift)} accessibilityRole="button" accessibilityState={{ selected: isGift === gift, disabled: busy }} disabled={busy}
+                  <Pressable key={String(gift)} accessibilityRole="button" accessibilityState={{ selected: isGift === gift, disabled: busy || (gift && !recipients.length) }} disabled={busy || (gift && !recipients.length)}
                     onPress={() => {
                       if (isGift === gift) return;
                       setError(''); setBuyForOthers(gift); setRecipientId(null); setRecipientOpen(false); setRecipientSearch('');
@@ -360,6 +360,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
                   </Pressable>
                 ))}
               </View>
+              {!recipients.length ? <T size={13} muted>Ingen andre har blitt med på børsen ennå.</T> : null}
               {isGift ? (
                 <Card>
                   <Pressable
@@ -456,7 +457,7 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
           <Field label="Maks (kr/L)" value={form.max_price} onChangeText={(max_price) => set({ max_price })} keyboardType="decimal-pad" style={{ flex: 1 }} />
         </View>
       )}
-      <ToggleRow title="Tillat kjøp til andre" subtitle="Mottakerens barregning belastes" value={form.allow_buy_for_others} onChange={(allow_buy_for_others) => set({ allow_buy_for_others })} />
+      <ToggleRow title="Tillat kjøp til andre" subtitle="Kjøperen betaler. Mottakeren får drikken." value={form.allow_buy_for_others} onChange={(allow_buy_for_others) => set({ allow_buy_for_others })} />
       {form.allow_buy_for_others ? <Field label="Prisjustering til andre (kr per servering)" hint="Bruk 20 for å legge på 20 kr per servering." value={form.other_price_adjustment} onChangeText={(other_price_adjustment) => set({ other_price_adjustment })} keyboardType="decimal-pad" /> : null}
       <Field label="Volum (ml:lager, …)" value={form.volumes} onChangeText={(volumes) => set({ volumes })} hint="F.eks. «330, 500:24» – lager er valgfritt." />
       <Button small variant="secondary" icon="image-outline" title={form.image_url ? 'Bytt bilde' : 'Bilde'} onPress={() => void pickImage({ maxSize: 1000 }).then(async (image) => {
@@ -542,17 +543,40 @@ function EventResults({ summary, currency, onBeer, onHistory }: { summary: Close
 }
 
 function ParticipantStats({ customer, currency }: { customer: Customer; currency: string }) {
+  const { tokens } = useTheme();
+  const illustration = volumeIllustration(customer.liters);
+  const stats = [
+    { label: 'Barregning', value: `${money(customer.spend)} ${currency === 'NOK' ? 'kr' : currency}`, icon: 'wallet-outline' },
+    { label: 'Serveringer', value: String(customer.drinks ?? 0), icon: 'beer-outline' },
+    { label: 'Alkoholenheter', value: money(customer.alcoholUnits ?? 0), icon: 'flask-outline' },
+  ] as const;
   return (
     <>
+      <T weight={800} size={19}>{customer.name}</T>
+      <Card style={{ gap: 9 }}>
+        <View style={styles.line}><T weight={700}>Registrert drikke</T><T weight={800} size={22}>{customer.liters.toLocaleString('nb-NO', { maximumFractionDigits: 2 })} L</T></View>
+        {illustration.fills.length ? <>
+          <View importantForAccessibility="no-hide-descendants" style={styles.profileCans}>
+            {illustration.fills.map((fill, i) => <Svg key={i} width={26} height={32} viewBox="0 0 24 24">
+              <Rect x={7.2} y={17.7 - 11 * fill} width={9.6} height={11 * fill} rx={1} fill={tokens.accent} />
+              <Path d={CAN_OUTLINE} stroke={tokens.accent} strokeWidth={1.35} strokeLinejoin="round" fill="none" />
+            </Svg>)}
+            {illustration.overflow ? <T weight={700} size={12}>{illustration.overflow}</T> : null}
+          </View>
+          <T muted size={13}>{illustration.equivalent}</T>
+        </> : <T muted size={13}>Ingen drikke registrert ennå.</T>}
+      </Card>
+      <View style={styles.profileStats}>
+        {stats.map(({ label, value, icon }) => <View key={label} style={[styles.profileStat, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+          <Ionicons name={icon} color={tokens.accent} size={17} />
+          <T muted size={11}>{label}</T>
+          <T weight={800} size={14}>{value}</T>
+        </View>)}
+      </View>
       <Card>
-        <T weight={800} size={19}>{customer.name}</T>
-        <View style={styles.wrap}>
-          <T>{money(customer.liters)} L</T><T muted>·</T><T>{money(customer.spend)} {currency}</T><T muted>·</T><T>{money(customer.alcoholUnits ?? 0)} enheter</T>
-        </View>
-        {customer.bacDetails?.available === false ? <T muted size={13}>Promilleanslag ikke tilgjengelig.</T> : (
-          <T muted size={13}>Estimert promille: {money(customer.bac)} ‰{customer.peakBac != null ? ` · Topp: ${money(customer.peakBac)} ‰` : ''}</T>
-        )}
-        <T muted size={12}>Promillen er et grovt anslag basert på registrerte kjøp, ikke en måling.</T>
+        <View style={styles.line}><T weight={700}>Estimert promille</T><T weight={800} size={18}>{customer.bacDetails?.available ? `${money(customer.bac)} ‰` : '–'}</T></View>
+        {customer.bacDetails?.available && customer.peakBac != null ? <T muted size={12}>Høyeste estimat: {money(customer.peakBac)} ‰</T> : null}
+        <T muted size={12}>Grovt anslag fra registrerte kjøp, ikke en måling.</T>
       </Card>
       {customer.bacDetails?.breakdown.length ? (
         <Card>
@@ -567,6 +591,34 @@ function ParticipantStats({ customer, currency }: { customer: Customer; currency
       ) : null}
     </>
   );
+}
+
+function NativeMarketMovers({ beers, onOpen }: { beers: Beer[]; onOpen: (beer: Beer) => void }) {
+  const { tokens } = useTheme();
+  const moving = beers.filter((beer) => beer.active && !beer.fixed_price).flatMap((beer) => {
+    const delta = beer.last_hours_change ?? 0;
+    const prior = beer.current_price - delta;
+    const percent = prior === 0 ? 0 : 100 * delta / Math.abs(prior);
+    return Math.abs(percent) < .005 ? [] : [{ beer, percent }];
+  });
+  if (!moving.length) return <T size={12} muted>Ingen prisendringer siste time.</T>;
+  return <View style={styles.moversRow}>
+    {([true, false] as const).map((up) => {
+      const rows = moving.filter((row) => (row.percent > 0) === up)
+        .sort((a, b) => up ? b.percent - a.percent : a.percent - b.percent).slice(0, 3);
+      return <View key={String(up)} style={[styles.moverBox, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Ionicons name={up ? 'trending-up-outline' : 'trending-down-outline'} color={up ? tokens.success : tokens.error} size={17} />
+          <T weight={800} size={13}>{up ? 'Vinnere' : 'Tapere'}</T>
+        </View>
+        <T muted size={10}>Siste time</T>
+        {rows.length ? rows.map(({ beer, percent }) => <Pressable key={beer.id} accessibilityRole="button" onPress={() => onOpen(beer)} style={styles.moverRow}>
+          <T style={{ flex: 1, minWidth: 0 }} numberOfLines={1} size={11}>{beer.name}</T>
+          <T weight={700} size={11} color={up ? tokens.success : tokens.error}>{up ? '+' : '−'}{money(Math.abs(percent))} %</T>
+        </Pressable>) : <T size={11} muted>Ingen {up ? 'oppgang' : 'nedgang'}</T>}
+      </View>;
+    })}
+  </View>;
 }
 
 function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { exchangeId: string; onTitle: (title: string) => void; onProfileEdit: () => void; onDeleted: () => void }) {
@@ -656,6 +708,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
           {data.event.superOffer ? (
             <Card><T weight={800}>Supertilbud</T><T size={13} muted>{beers.find((beer) => beer.id === data.event.superOffer?.beerId)?.name ?? 'Valgt øl'} · {money(data.event.superOffer.price)} {data.event.currency}/L</T></Card>
           ) : null}
+          {live && beers.some((beer) => beer.active && !beer.fixed_price) ? <NativeMarketMovers beers={beers} onOpen={setBuying} /> : null}
           {beers.filter((beer) => beer.active || data.isAdmin).map((beer) => <BeerRow key={beer.id} beer={beer} currency={data.event.currency} onPress={() => setBuying(beer)} />)}
           {!beers.some((beer) => beer.active || data.isAdmin) ? <Empty icon="beer-outline" title="Ingen øl på børsen ennå" /> : null}
         </>
@@ -686,8 +739,13 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
       {tab === 'top' ? (
         <>
           <T weight={800} size={22}>Topplister</T>
-          <View style={styles.wrap}>
-            {rankingOptions.map((option) => <Chip key={option.key} label={option.title} selected={ranking === option.key} onPress={() => setRanking(option.key)} />)}
+          <View accessibilityRole="tablist" style={[styles.rankSegments, { backgroundColor: tokens.bgCard, borderColor: tokens.border }]}>
+            {rankingOptions.map((option) => <Pressable key={option.key} accessibilityRole="tab" accessibilityLabel={option.title}
+              accessibilityState={{ selected: ranking === option.key }} onPress={() => setRanking(option.key)}
+              style={[styles.rankSegment, { backgroundColor: ranking === option.key ? tokens.accentMuted : 'transparent' }]}>
+              <Ionicons name={option.icon} size={18} color={ranking === option.key ? tokens.accent : tokens.textMuted} />
+              <T weight={ranking === option.key ? 800 : 600} size={10} muted={ranking !== option.key}>{option.short}</T>
+            </Pressable>)}
           </View>
           {ranking === 'alcoholUnits' ? <T size={13} muted>Én alkoholenhet er 12 g ren alkohol. En liten øl og en shot kan tilsvare omtrent én enhet hver, avhengig av størrelse og styrke.</T> : null}
           {ranking === 'bac' ? <T size={13} muted>Promille er et grovt anslag basert på registrerte kjøp, ikke en måling. Ikke bruk anslaget til å avgjøre om du kan kjøre.</T> : null}
@@ -780,6 +838,14 @@ const styles = StyleSheet.create({
   nav: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 8, paddingTop: 6, gap: 4 },
   navItem: { flex: 1, minHeight: 47, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2, paddingVertical: 4, gap: 3 },
   exchangeThumb: { width: 66, height: 58, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  profileCans: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
+  profileStats: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
+  profileStat: { flex: 1, minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 8, gap: 4 },
+  rankSegments: { flexDirection: 'row', alignItems: 'stretch', padding: 3, gap: 2, borderWidth: 1, borderRadius: 14 },
+  rankSegment: { flex: 1, minWidth: 0, minHeight: 45, padding: 3, borderRadius: 10, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  moversRow: { flexDirection: 'row', alignItems: 'stretch', gap: 7 },
+  moverBox: { flex: 1, minWidth: 0, padding: 8, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, gap: 4 },
+  moverRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4, minHeight: 34 },
   detailImage: { width: '100%', height: 150, borderRadius: 14 },
 
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
