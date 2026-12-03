@@ -29,12 +29,14 @@ export function PriceRange({
   min,
   max,
   base,
+  change,
 }: {
   name: string;
   price: number;
   min: number;
   max: number;
   base: number;
+  change?: number;
 }) {
   const percent =
     max > min
@@ -67,7 +69,7 @@ export function PriceRange({
         aria-label={`Priskurs for ${name}`}
         aria-valuemin={min}
         aria-valuemax={max}
-        aria-valuenow={price}
+        aria-valuenow={Math.max(min, Math.min(max, price))}
         aria-valuetext={`${fmt(price)} kroner per liter, mellom ${fmt(min)} og ${fmt(max)}`}
       >
         <span className="ol-range-fill" style={{ width: `${percent}%` }} />
@@ -82,6 +84,9 @@ export function PriceRange({
         <span>
           {fmt(min)} <small>min</small>
         </span>
+        {change != null && <span className={`ol-range-change ${change > 0 ? "ol-up" : change < 0 ? "ol-down" : ""}`} title="Kursendring siste time, kroner per liter">
+          <span aria-hidden="true">{change > 0 ? "↗ " : change < 0 ? "↘ " : ""}</span>{change === 0 ? "0" : `${change > 0 ? "+" : ""}${fmt(change)}`} <small>siste t.</small>
+        </span>}
         <span>
           {fmt(max)} <small>maks</small>
         </span>

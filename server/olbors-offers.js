@@ -24,7 +24,7 @@ export function endSuperOffer(d, now = Date.now(), reason = "sold") {
 export function startSuperOffer(d, now = Date.now(), rng = Math.random) {
   if (d.status !== "live" || d.superOffer || d.pricingState?.emergency) throw new RangeError("Supertilbud krever åpen børs uten aktivt tilbud eller tapsvern.");
   const config = offerSettings(d.offerSettings);
-  const candidates = d.beers.filter((b) => b.active && b.current_price > b.min_price && !config.excludedBeerIds.includes(b.id) && b.volumes.some((v) => v.stock == null || v.stock > 0));
+  const candidates = d.beers.filter((b) => b.active && !b.fixed_price && b.current_price > b.min_price && !config.excludedBeerIds.includes(b.id) && b.volumes.some((v) => v.stock == null || v.stock > 0));
   if (!candidates.length) return false;
   const beer = candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))];
   const before = d.beers;

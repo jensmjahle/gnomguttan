@@ -155,7 +155,9 @@ export default defineConfig(({ mode }) => {
         input: { main: resolve(__dirname, 'index.html'), matrixEngine: resolve(__dirname, 'matrix-engine.html') },
       },
     },
-    optimizeDeps: { exclude: ['matrix-js-sdk', '@matrix-org/matrix-sdk-crypto-wasm'] },
+    // Prebundle Matrix's JS and CommonJS dependencies, but leave the WASM
+    // entry point to Vite so that its relative asset URL is preserved.
+    optimizeDeps: { include: ['matrix-js-sdk'], exclude: ['@matrix-org/matrix-sdk-crypto-wasm'] },
     resolve: {
       alias: { '@': resolve(__dirname, 'src') },
     },

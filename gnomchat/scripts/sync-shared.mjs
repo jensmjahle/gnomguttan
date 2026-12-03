@@ -17,6 +17,8 @@ const FILES = [
   { from: 'utils/comments.ts', to: 'src/utils/comments.generated.ts' },
   { from: 'constants/profileFields.ts', to: 'src/utils/profileFields.generated.ts' },
   { from: 'utils/tournamentEngine.ts', to: 'src/utils/tournamentEngine.generated.ts' },
+  { from: 'utils/olborsPriceGauge.ts', to: 'src/utils/olborsPriceGauge.generated.ts' },
+  { from: 'utils/olborsVolume.ts', to: 'src/utils/olborsVolume.generated.ts' },
 ];
 
 // EAS cloud builds upload only gnomchat/; the committed copies are used then.

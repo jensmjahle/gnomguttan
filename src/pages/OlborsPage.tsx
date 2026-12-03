@@ -1,5 +1,5 @@
 import { avatarUrl } from '@/utils/avatar';
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { appApi } from "@/services/appApi";
@@ -9,6 +9,9 @@ import { BeerImagePicker, defaultBeerIcon } from "@/components/olbors/BeerImageP
 import { HouseSummary, PricingControls, type PricingSettings, type House } from "@/components/olbors/PricingControls";
 import { MarketEventBanner, MarketEventControls, type MarketEvent, type MarketSettings } from "@/components/olbors/MarketEvents";
 import { useAuthStore } from "@/store/authStore";
+import { MobileHourlyChange, PriceGauge } from "@/components/olbors/PriceGauge";
+import { BeerPromotionControls, PromotionBadge, type BeerPromotion } from "@/components/olbors/BeerPromotionControls";
+import { KioskDashboard, type KioskRecords } from "@/components/olbors/KioskDashboard";
 import "./OlborsPage.css";
 import {
   BeerDetails,
@@ -17,7 +20,6 @@ import {
   type BacDetails,
   type HistoryPoint,
 } from "@/components/olbors/ExchangeDetails";
-import { Podium } from "@/components/olbors/Podium";
 import { ClosedOverview, type ClosedSummary } from "@/components/olbors/ClosedOverview";
 import {
   LiveIndicator,
@@ -37,6 +39,7 @@ type Exchange = {
   marketEvent?: MarketEvent | null;
   marketSettings?: MarketSettings;
   historySampleAt?: string | null;
+  ends_at?: string | null;
   maxUnitsPerPurchase?: number;
   checkoutSettings?: CheckoutSettings;
   checkoutRevision?: string;
@@ -46,6 +49,7 @@ type Exchange = {
 type Volume = { volume_ml: number; stock?: number };
 type Beer = {
   id: string;
+  promotion?: BeerPromotion | null;
   name: string;
   brewery: string;
   style: string;
@@ -61,6 +65,9 @@ type Beer = {
   max_price: number;
   current_price: number;
   normal_price?: number;
+  fixed_price?: boolean;
+  allow_buy_for_others?: boolean;
+  other_price_adjustment?: number;
   volumes: Volume[];
   last_hours_change?: number;
 };
@@ -74,6 +81,7 @@ type Customer = {
   liters: number;
   spend: number;
   bac: number;
+  alcoholUnits?: number;
   peakBac?: number | null;
   weight?: string;
   height?: string;
@@ -93,6 +101,8 @@ type Tx = {
   id: string;
   beer_name: string;
   customer_name: string;
+  buyer_customer_id?: string;
+  buyer_name?: string;
   qty: number;
   volume_ml: number;
   unit_price: number;
@@ -106,6 +116,8 @@ type Snapshot = {
   beers: Beer[];
   customers: Customer[];
   transactions: Tx[];
+  beerPopularity?: { id: string; name: string; quantity: number; liters: number; revenue: number }[];
+  kioskRecords?: KioskRecords;
   isAdmin: boolean;
   myCustomerId: string | null;
   summary?: ClosedSummary | null;
@@ -136,6 +148,14 @@ const workLabel = (value?: string) =>
   ["Student", "Deltidsjobb", "Fulltidsjobb", "Arbeidsledig"].find(
     (v) => v.toLowerCase() === value?.toLowerCase(),
   ) ?? "";
+const RANKINGS = [
+  { field: "liters", label: "Mest væske konsumert", short: "Væske", icon: "water", unit: "L" },
+  { field: "spend", label: "Høyest barregning", short: "Regning", icon: "wallet", unit: "kr" },
+  { field: "bac", label: "Estimert promille nå", short: "Promille", icon: "activity", unit: "‰" },
+  { field: "alcoholUnits", label: "Alkoholenheter", short: "Enheter", icon: "flask", unit: "enh." },
+] as const;
+const ALCOHOL_UNIT_HELP = "Én alkoholenhet er 12 gram ren alkohol, omtrent det samme som 33 cl pils på 4,6 % eller 4 cl brennevin på 40 %. Volum og alkoholprosent bestemmer antallet.";
+const BAC_HELP = "Promille er et grovt estimat basert på registrerte kjøp, ikke en måling. Det kan ikke brukes til å vurdere om du kan kjøre.";
 const hourlyPercent = (b: Beer) => {
   const change = b.last_hours_change ?? 0,
     previous = b.current_price - change;
@@ -150,6 +170,21 @@ const message = (e: unknown) => {
   }
 };
 
+function OlborsTabIcon({ icon }: { icon: "market" | "customers" | "history" | "rankings" | "water" | "wallet" | "activity" | "flask" | "cart" }) {
+  const paths = {
+    market: "M3 17l6-6 4 4 7-8m-5 0h5v5",
+    customers: "M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-3.9M9.5 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 5a3.5 3.5 0 0 1 0 6",
+    history: "M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3Zm4 5h6m-6 4h6",
+    rankings: "M3 20v-8h6v8m0 0V5h6v15m0 0v-5h6v5M3 20h18",
+    water: "M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11Zm-3 11a3 3 0 0 0 3 3",
+    wallet: "M20 8V6H5a2 2 0 0 0 0 4h15v9H5a2 2 0 0 1-2-2V8m17 4h-4a2 2 0 0 0 0 4h4m-4-2h.01",
+    activity: "M3 12h4l3-6 4 12 3-6h4",
+    flask: "M9 3h6m-5 0v7L5 18a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3m-6 12h8",
+    cart: "M3 4h2l2.2 12h11L21 8H6m3 13h.01m8 0h.01",
+  };
+  return <svg className="ol-tab-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[icon]} /></svg>;
+}
+
 export function OlborsPage({ kiosk = false }: { kiosk?: boolean }) {
   const { eventId, beerId, customerId } = useParams();
   // Exchange state belongs to one route. Remount when leaving or switching
@@ -162,20 +197,23 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const requestedTab = search.get("view");
-  const tab = requestedTab && ["market", "customers", "history", "admin"].includes(requestedTab) ? requestedTab : "market";
+  const tab = requestedTab && ["market", "customers", "history", "rankings", "admin"].includes(requestedTab) ? requestedTab : "market";
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const stickyNav = useRef<HTMLElement>(null);
+  useEffect(() => { scrollArea.current?.scrollTo({ top: 0 }); }, [eventId, tab, beerId, customerId]);
   const setTab = useCallback((next: string) => {
     navigate(`/olbors/${eventId}${next === "market" ? "" : `?view=${next}`}`);
   }, [eventId, navigate]);
   const user = useAuthStore((s) => s.user);
   const token = useAuthStore((s) => s.token);
-  const [exchangeMenuOpen, setExchangeMenuOpen] = useState(false);
+  const [ranking, setRanking] = useState<(typeof RANKINGS)[number]["field"]>(() => RANKINGS.find((entry) => entry.field === search.get("list"))?.field ?? "liters");
+  const returnRanking = search.get("from") === "rankings" ? RANKINGS.find((entry) => entry.field === search.get("list"))?.field ?? "liters" : null;
   const [pricingSaved, setPricingSaved] = useState(false);
   const [addMember, setAddMember] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setExchangeMenuOpen(false);
-        setBuy(null);
+        if (buyDialog.current?.open) return;
         setEditing(null);
         setProfile(null);
         setAddMember(false);
@@ -189,39 +227,59 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const [connected, setConnected] = useState(false);
   const [events, setEvents] = useState<Exchange[]>([]),
     [data, setData] = useState<Snapshot | null>(null);
+  const hasStickyNav = !kiosk && !!data;
+  useEffect(() => {
+    const area = scrollArea.current;
+    const nav = stickyNav.current;
+    if (!hasStickyNav || !area || !nav) return;
+    let lastDirectionY = area.scrollTop;
+    let compact = false;
+    const update = () => {
+      const y = area.scrollTop;
+      const top = area.getBoundingClientRect().top + area.clientTop;
+      const pinned = y > 0 && nav.getBoundingClientRect().top <= top + 0.5;
+      const distance = y - lastDirectionY;
+      if (!pinned || Math.abs(distance) >= 8) {
+        compact = pinned && distance > 0;
+        lastDirectionY = y;
+      }
+      nav.toggleAttribute("data-pinned", pinned);
+      nav.toggleAttribute("data-compact", compact);
+    };
+    area.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(area);
+    observer.observe(nav);
+    update();
+    return () => { area.removeEventListener("scroll", update); observer.disconnect(); };
+  }, [hasStickyNav]);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
   const [people, setPeople] = useState<Person[]>([]);
-  const [buy, setBuy] = useState<Beer | null>(null),
+  const [buyId, setBuyId] = useState<string | null>(null),
     [volume, setVolume] = useState(500),
     [qty, setQty] = useState(1);
+  const [buyForOthers, setBuyForOthers] = useState(false);
+  const [recipientId, setRecipientId] = useState("");
   const [editing, setEditing] = useState<Partial<Beer> | null>(null),
     [history, setHistory] = useState<HistoryPoint[]>([]);
   const [profile, setProfile] = useState<Customer | null>(null);
-  const [receiptPage, setReceiptPage] = useState<{
-    total: number;
-    items: Tx[];
-  }>({ total: 0, items: [] });
+  const [receiptPage, setReceiptPage] = useState<{ key: string; total: number; items: Tx[]; error?: string }>();
   const [offset, setOffset] = useState(0);
-  const [retryId, setRetryId] = useState("");
-  const [quote, setQuote] = useState<PurchaseQuote | null>(null);
-  const [quoteLoading, setQuoteLoading] = useState(false);
+  const pagedReceipts = !kiosk && (!!beerId || !!customerId || tab === "history");
+  const receiptsKey = JSON.stringify([eventId, beerId, customerId, offset]);
+  const currentReceipts = receiptPage?.key === receiptsKey ? receiptPage : undefined;
+  const buy = data?.beers.find((b) => b.id === buyId);
+  const buyDialog = useRef<HTMLDialogElement>(null);
+  const checkoutInFlight = useRef(false);
+  const purchaseRequest = useRef<{ key: string; id: string } | null>(null);
+  const [checkout, setCheckout] = useState<{ key: string; quote?: PurchaseQuote; error?: string } | null>(null);
+  const [checkoutError, setCheckoutError] = useState("");
   const [quoteNonce, setQuoteNonce] = useState(0);
   const [profileWarning, setProfileWarning] = useState<Customer | null>(null);
-  const [kioskPage, setKioskPage] = useState(0);
-  const kioskPageCount = Math.max(
-    1,
-    Math.ceil((data?.beers.filter((b) => b.active).length ?? 0) / 6),
-  );
-  useEffect(() => {
-    if (!kiosk) return;
-    const timer = setInterval(
-      () => setKioskPage((p) => (p + 1) % kioskPageCount),
-      15000,
-    );
-    return () => clearInterval(timer);
-  }, [kiosk, kioskPageCount]);
+  const marketBeers = (data?.beers ?? []).filter((beer) => beer.active || (!kiosk && data?.isAdmin));
+
   const [beerStats, setBeerStats] = useState<BeerStats | null>(null);
   const latestTransactionId = data?.transactions[0]?.id;
   const exchangeVersion = data?.event.version;
@@ -231,15 +289,6 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   useEffect(() => {
     if (data && !data.isAdmin && tab === "admin") setTab("market");
   }, [data, tab, setTab]);
-  useEffect(() => {
-    setBuy((prev) => {
-      if (!prev) return prev;
-      const current = data?.beers.find((b) => b.id === prev.id);
-      return current?.current_price !== prev.current_price && current
-        ? current
-        : prev;
-    });
-  }, [data?.beers]);
   const key = search.get("key") ?? "";
   const load = useCallback(async () => {
     if (eventId) {
@@ -254,7 +303,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       });
       d.customers = d.customers.map(accountAvatar);
       if (d.summary) d.summary.customers = d.summary.customers.map(accountAvatar);
-      setData(d);
+      setData((previous) => (previous?.event.version ?? -1) > (d.event.version ?? -1) ? previous : d);
     } else setEvents(await appApi.get<Exchange[]>("/olbors"));
   }, [eventId, kiosk, key]);
   useEffect(() => {
@@ -330,23 +379,15 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
         .catch((e) => setError(message(e)));
   }, [eventId, beerId, latestTransactionId, exchangeVersion, historySampleAt]);
   useEffect(() => {
-    if (eventId && !kiosk && (tab === "history" || beerId || customerId))
-      void appApi
-        .get<typeof receiptPage>(
-          `/olbors/${eventId}/transactions?offset=${offset}&limit=100${beerId ? `&beerId=${beerId}` : ""}${customerId ? `&customerId=${customerId}` : ""}`,
-        )
-        .then(setReceiptPage)
-        .catch((e) => setError(message(e)));
-  }, [
-    eventId,
-    kiosk,
-    tab,
-    beerId,
-    customerId,
-    offset,
-    latestTransactionId,
-    exchangeVersion,
-  ]);
+    if (!eventId || !pagedReceipts) return;
+    let cancelled = false;
+    void appApi.get<{ total: number; items: Tx[] }>(
+      `/olbors/${eventId}/transactions?offset=${offset}&limit=100${beerId ? `&beerId=${beerId}` : ""}${customerId ? `&customerId=${customerId}` : ""}`,
+    )
+      .then((next) => { if (!cancelled) setReceiptPage({ ...next, key: receiptsKey }); })
+      .catch((e) => { if (!cancelled) setReceiptPage({ key: receiptsKey, total: 0, items: [], error: message(e) }); });
+    return () => { cancelled = true; };
+  }, [eventId, beerId, customerId, offset, pagedReceipts, receiptsKey, latestTransactionId, exchangeVersion]);
   useEffect(() => {
     setOffset(0);
   }, [eventId, beerId, customerId, tab]);
@@ -355,22 +396,38 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
     const own = data?.customers.find((c) => c.uid === user?.uid && c.id === customerId);
     if (own) setProfile((current) => current ?? own);
   }, [search, data?.customers, customerId, user?.uid]);
+  const recipients = data?.customers.filter((c) => c.id !== data.myCustomerId) ?? [];
+  const isGift = Boolean(buy?.allow_buy_for_others && buyForOthers);
+  const effectiveRecipientId = isGift && recipients.some((c) => c.id === recipientId) ? recipientId : "";
+  const awaitingRecipient = isGift && !effectiveRecipientId;
+  const activeServing = buy?.volumes.find((entry) => entry.volume_ml === volume);
+  const quantityLimit = Math.min(maxUnitsPerPurchase, activeServing?.stock ?? maxUnitsPerPurchase);
+  const purchasable = data?.event.status === "live" && buy?.active && !!activeServing && quantityLimit > 0;
+  const canQuote = purchasable && !awaitingRecipient && Number.isInteger(qty) && qty >= 1 && qty <= quantityLimit;
+  const quoteKey = JSON.stringify([eventId, buyId, buy?.current_price, buy?.base_price, buy?.fixed_price, buy?.allow_buy_for_others, buy?.other_price_adjustment, buy?.promotion?.id, data?.event.checkoutRevision, data?.event.superOffer?.id, qty, volume, effectiveRecipientId, quoteNonce]);
+  const activeCheckout = canQuote && checkout?.key === quoteKey ? checkout : null;
+  const currentQuote = activeCheckout?.quote;
+  const quoteLoading = canQuote && !activeCheckout;
+  const hasCheckout = !!buy;
   useEffect(() => {
+    if (!hasCheckout) return;
+    const dialog = buyDialog.current;
+    dialog?.showModal();
+    return () => { dialog?.close(); };
+  }, [hasCheckout]);
+  useEffect(() => {
+    if (!canQuote || !buyId) return;
     let cancelled = false;
-    setQuote(null);
-    if (!buy || !Number.isInteger(qty) || qty < 1 || qty > maxUnitsPerPurchase) { setQuoteLoading(false); return; }
-    setQuoteLoading(true);
-    void appApi.post<PurchaseQuote>(`/olbors/${eventId}/quote`, { beerId: buy.id, qty, volume_ml: volume })
-      .then((next) => { if (!cancelled) setQuote(next); })
-      .catch((e) => { if (!cancelled) setError(message(e)); })
-      .finally(() => { if (!cancelled) setQuoteLoading(false); });
+    void appApi.post<PurchaseQuote>(`/olbors/${eventId}/quote`, { beerId: buyId, qty, volume_ml: volume, ...(effectiveRecipientId ? { recipientId: effectiveRecipientId } : {}) })
+      .then((quote) => { if (!cancelled) setCheckout({ key: quoteKey, quote }); })
+      .catch((e) => { if (!cancelled) setCheckout({ key: quoteKey, error: message(e) }); });
     return () => { cancelled = true; };
-  }, [eventId, buy, qty, volume, maxUnitsPerPurchase, data?.event.checkoutRevision, quoteNonce]);
+  }, [eventId, buyId, qty, volume, quoteKey, canQuote, effectiveRecipientId]);
   useEffect(() => {
-    if (!quote) return;
-    const timer = setTimeout(() => setQuoteNonce((n) => n + 1), Math.max(1, Date.parse(quote.expiresAt) - Date.now()));
+    if (!currentQuote) return;
+    const timer = setTimeout(() => setQuoteNonce((n) => n + 1), Math.max(1, Date.parse(currentQuote.expiresAt) - Date.now()));
     return () => clearTimeout(timer);
-  }, [quote]);
+  }, [currentQuote]);
   async function upload(file: File, purpose: "beer" | "exchange" = "beer"): Promise<string> {
     if (purpose !== "exchange" && file.size > 5 * 1024 * 1024)
       throw new Error("Maksimal bildestørrelse er 5 MB.");
@@ -431,6 +488,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       body[k] = Number(f.get(k));
     body.cost_price = String(f.get("cost_price") ?? "").trim() ? Number(f.get("cost_price")) : null;
     body.active = f.get("active") === "on";
+    body.fixed_price = f.get("fixed_price") === "on";
+    body.allow_buy_for_others = f.get("allow_buy_for_others") === "on";
+    body.other_price_adjustment = Number(f.get("other_price_adjustment") ?? 0);
     body.volumes = String(f.get("volumes"))
       .split(",")
       .map((s) => {
@@ -458,74 +518,49 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       catch (e) { setError(message(e)); return; }
     }
     if (!own.missingProfileFields || own.missingProfileFields.length) { setProfileWarning(own); return; }
-    setError(""); setBuy(beer); setRetryId(crypto.randomUUID()); setVolume(beer.volumes[0]?.volume_ml ?? 500); setQty(1);
+    setError(""); setCheckoutError(""); setBuyForOthers(false); setRecipientId(""); setCheckout(null);
+    purchaseRequest.current = null;
+    setBuyId(beer.id); setVolume(beer.volumes.find((serving) => serving.stock !== 0)?.volume_ml ?? beer.volumes[0]?.volume_ml ?? 500); setQty(1);
   };
   const detailBeer = data?.beers.find((b) => b.id === beerId),
     detailCustomer = data?.customers.find((c) => c.id === customerId);
   const txs =
     kiosk || (tab === "market" && !beerId && !customerId)
       ? (data?.transactions ?? [])
-      : receiptPage.items;
-  const rankings = (
-    field: "liters" | "spend" | "bac" | "peakBac",
-    label: string,
-    unit: string,
-  ) => kiosk ? (
-    <Podium
-      title={label}
-      unit={unit}
-      entries={[...(data?.customers ?? [])]
-        .filter((c) => c[field] != null)
-        .sort((a, b) => (b[field] ?? 0) - (a[field] ?? 0))
-        .slice(0, 3)
-        .map((customer) => ({ ...customer, score: customer[field] ?? 0 }))}
-    />
-  ) : (
-    <section className="ol-card">
-      <h2>{label}</h2>
-      <ol>
-        {[...(data?.customers ?? [])]
-          .sort((a, b) => (b[field] ?? -1) - (a[field] ?? -1))
-          .map((c) => (
-            <li key={c.id}>
-              {kiosk ? (
-                c.name
-              ) : (
-                <Link to={`/olbors/${eventId}/customer/${c.id}`}>{c.name}</Link>
-              )}
-              <strong>
-                {c[field] == null ? "–" : `${money(c[field])} ${unit}`}
-              </strong>
-            </li>
-          ))}
-      </ol>
-    </section>
+      : currentReceipts?.items ?? [];
+  const rankingConfig = RANKINGS.find((entry) => entry.field === ranking) ?? RANKINGS[0];
+  const rankValue = (customer: Customer, field: typeof ranking) => {
+    if (field === "bac") return customer.bacDetails?.available ? customer.bac : null;
+    return customer[field] ?? 0;
+  };
+  const sortedRanking = (field: typeof ranking) => [...(data?.customers ?? [])].sort((a, b) =>
+    (rankValue(b, field) ?? -1) - (rankValue(a, field) ?? -1) || a.name.localeCompare(b.name, "nb-NO")
   );
+  const chosenRecipient = effectiveRecipientId ? data?.customers.find((c) => c.id === effectiveRecipientId) : selectedCustomer;
   const closedOverview = data?.event.status === "closed" && !beerId && !customerId && (tab === "market" || kiosk);
   const openKiosk = () => void action(async () => {
     const link = await appApi.get<{ path: string }>(`/olbors/${eventId}/kiosk-link`);
     window.open(link.path, "_blank", "noopener,noreferrer");
   });
-  const selectTab = (next: string) => {
-    setTab(next);
-    setExchangeMenuOpen(false);
-  };
-  const exchangeMenu = data && eventId ? {
-    title: data.event.name,
-    items: [
-      { label: data.event.status === "closed" ? "Oppsummering" : "Marked", active: tab === "market" && !beerId && !customerId, onClick: () => selectTab("market") },
-      { label: "Deltakere", active: tab === "customers" && !beerId && !customerId, onClick: () => selectTab("customers") },
-      { label: "Kjøpshistorikk", active: tab === "history" && !beerId && !customerId, onClick: () => selectTab("history") },
-      ...(data.isAdmin ? [{ label: "Administrasjon", active: tab === "admin" && !beerId && !customerId, onClick: () => selectTab("admin") }, { label: "Åpne kiosk", onClick: openKiosk }] : []),
-      ...(!data.myCustomerId && data.event.status !== "closed" ? [{ label: "Bli med på børsen", disabled: busy, onClick: () => void action(() => appApi.post(`/olbors/${eventId}/join`)) }] : []),
-    ],
-  } : undefined;
+  const selectTab = setTab;
+  if (kiosk && data && !closedOverview) {
+    const beers = marketBeers.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, "nb-NO"));
+    return <KioskDashboard name={data.event.name} marketBeers={beers}
+      purchases={data.transactions} popularity={data.beerPopularity ?? []} records={data.kioskRecords}
+      event={data.event.marketEvent} offer={data.event.superOffer} active={data.event.status === "live"}
+      error={error}
+      rankings={RANKINGS.map(({ field, label, unit }) => ({
+        label, unit, entries: sortedRanking(field).filter((customer) => rankValue(customer, field) != null).slice(0, 3)
+          .map((customer) => ({ ...customer, score: rankValue(customer, field) ?? 0 })),
+      }))} />;
+  }
   const content = (
     <div
+      ref={scrollArea}
       className={`olbors ${kiosk ? "ol-kiosk" : ""} ${kiosk && closedOverview ? "ol-kiosk-closed" : ""}`}
     >
       <header className="ol-header">
-        {data?.event.image_url && (
+        {!kiosk && data?.event.image_url && (
           <img
             className="ol-event-image"
             src={data.event.image_url}
@@ -535,9 +570,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             }}
           />
         )}
-        <div>
+        <div className="ol-event-heading">
           <h1>{data?.event.name ?? "Ølbørs"}</h1>
-          {data && (
+          {!kiosk && data && (
             <div className="ol-market-status">
               <LiveIndicator status={data.event.status} connected={connected} />
               <span>
@@ -548,65 +583,12 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
               </span>
             </div>
           )}
-          {kiosk && kioskPageCount > 1 && (
-            <small>
-              Ølside {(kioskPage % kioskPageCount) + 1} av {kioskPageCount} ·
-              bytter automatisk
-            </small>
-          )}
-          <p>
-            {data
-              ? (
-                  {
-                    draft: "Klargjøres",
-                    live: "Børsen er åpen",
-                    closed: "Børsen er avsluttet",
-                  } as Record<string, string>
-                )[data.event.status]
-              : "Øl, kurser og gode børsøyeblikk."}
-          </p>
         </div>
-        {!kiosk && exchangeMenu && <button
-          className="ol-local-menu-trigger"
-          aria-label="Børsmeny"
-          aria-expanded={exchangeMenuOpen}
-          aria-controls="ol-local-menu"
-          onClick={() => setExchangeMenuOpen((open) => !open)}
-        ><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d={exchangeMenuOpen ? "M6 6l12 12M6 18L18 6" : "M4 6h16M4 12h16M4 18h16"}/></svg>Meny</button>}
-        {!kiosk && (
-          data && (
-            <div className="ol-actions">
-
-              {!data.myCustomerId && data.event.status !== "closed" && (
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    void action(() => appApi.post(`/olbors/${eventId}/join`))
-                  }
-                >
-                  Bli med på børsen
-                </button>
-              )}
-              {data.isAdmin && (
-                <button
-                  onClick={openKiosk}
-                >
-                  Åpne kiosk
-                </button>
-              )}
-            </div>
-          )
+        {!kiosk && data?.isAdmin && <button className="ol-header-admin" aria-pressed={tab === "admin"} onClick={() => selectTab("admin")}>Administrasjon</button>}
+        {!kiosk && data && !data.myCustomerId && data.event.status !== "closed" && (
+          <div className="ol-header-buttons"><button disabled={busy} onClick={() => void action(() => appApi.post(`/olbors/${eventId}/join`))}>Bli med på børsen</button></div>
         )}
-      {data?.event.marketEvent && <div className="ol-event-banner-slot"><MarketEventBanner key={data.event.marketEvent.id} event={data.event.marketEvent} /></div>}
-      {data?.event.superOffer && <div className="ol-event-banner-slot ol-super-offer-banner" role="status"><strong>⚡ Supertilbud · {data.beers.find((b) => b.id === data.event.superOffer?.beerId)?.name}</strong><span>{money(data.event.superOffer.price)} kr/l · {data.event.superOffer.remainingPurchases} tilbudskjøpere igjen · Førstemann til mølla</span></div>}
       </header>
-      {!kiosk && exchangeMenu && exchangeMenuOpen && <nav id="ol-local-menu" className="ol-local-menu" aria-label="Navigasjon i børsen">
-        {exchangeMenu.items.map((item) => <button key={item.label}
-          disabled={"disabled" in item ? item.disabled : false}
-          aria-pressed={"active" in item ? item.active : undefined}
-          onClick={() => { setExchangeMenuOpen(false); item.onClick(); }}
-        >{item.label}</button>)}
-      </nav>}
       {error && (
         <p role="alert" className="ol-error">
           {error}
@@ -627,20 +609,21 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             </label>
             <button disabled={busy}>Opprett børs</button>
           </form>
-          <div className="ol-grid">
+          <div className="ol-grid ol-exchange-list">
             {events.map((e) => (
-              <Link className="ol-card" key={e.id} to={`/olbors/${e.id}`}>
-                <h2>{e.name}</h2>
-                <p>
-                  {e.status === "live"
-                    ? "Åpen"
-                    : e.status === "closed"
-                      ? "Avsluttet"
-                      : "Klargjøres"}
-                </p>
-                {e.adminUids.includes(user?.uid ?? 0) && (
-                  <small>Administrator</small>
-                )}
+              <Link className="ol-card ol-exchange-card" key={e.id} to={`/olbors/${e.id}`}>
+                <span className="ol-exchange-thumb" aria-hidden="true">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 9h12v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9Zm12 1h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2M4 9a2.5 2.5 0 0 1 2.6-3.6 3.5 3.5 0 0 1 6-.9A3 3 0 0 1 17 9m-8 3v5m4-5v5" />
+                  </svg>
+                  {e.image_url && <img key={e.image_url} src={e.image_url} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }} />}
+                </span>
+                <div className="ol-exchange-card-text">
+                  <h2>{e.name}</h2>
+                  <span>{e.status === "live" ? "Åpen" : e.status === "closed" ? "Avsluttet" : "Klargjøres"}</span>
+                  {e.adminUids.includes(user?.uid ?? 0) && <small>Administrator</small>}
+                </div>
+                <span className="ol-exchange-card-arrow" aria-hidden="true">›</span>
               </Link>
             ))}
           </div>
@@ -652,45 +635,48 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       {data && (
         <>
           {!kiosk && (
-            <nav className="ol-tabs" aria-label="Ølbørs">
+            <nav ref={stickyNav} className="ol-tabs" aria-label="Ølbørs">
               <button
                 aria-label={data.event.status === "closed" ? "Oppsummering" : "Marked"}
                 aria-pressed={tab === "market" && !beerId && !customerId}
                 onClick={() => selectTab("market")}
               >
-                {data.event.status === "closed" ? <>
+                <OlborsTabIcon icon="market" />
+                <span className="ol-tab-label">{data.event.status === "closed" ? <>
                   <span className="ol-full-label">Oppsummering</span>
                   <span className="ol-short-label">Resultat</span>
-                </> : "Marked"}
+                </> : "Marked"}</span>
               </button>
               <button
+                aria-label="Deltakere"
                 aria-pressed={tab === "customers" && !beerId && !customerId}
                 onClick={() => selectTab("customers")}
               >
-                Deltakere
+                <OlborsTabIcon icon="customers" />
+                <span className="ol-tab-label">Deltakere</span>
               </button>
               <button
                 aria-label="Kjøpshistorikk"
                 aria-pressed={tab === "history" && !beerId && !customerId}
                 onClick={() => selectTab("history")}
               >
-                <span className="ol-full-label">Kjøpshistorikk</span>
-                <span className="ol-short-label">Historikk</span>
+                <OlborsTabIcon icon="history" />
+                <span className="ol-tab-label"><span className="ol-full-label">Kjøpshistorikk</span>
+                <span className="ol-short-label">Historikk</span></span>
               </button>
-              {data.isAdmin && (
-                <button
-                  aria-label="Administrasjon"
-                  aria-pressed={tab === "admin" && !beerId && !customerId}
-                  onClick={() => selectTab("admin")}
-                >
-                  <span className="ol-full-label">Administrasjon</span>
-                  <span className="ol-short-label">Admin</span>
-                </button>
-              )}
+              <button aria-label="Topplister" aria-pressed={tab === "rankings" && !beerId && !customerId} onClick={() => selectTab("rankings")}><OlborsTabIcon icon="rankings" /><span className="ol-tab-label">Topplister</span></button>
             </nav>
           )}
+          {!beerId && !customerId && tab === "market" && (data.event.marketEvent || data.event.superOffer) && (
+            <div className="ol-live-notices">
+              {data.event.marketEvent && <MarketEventBanner key={data.event.marketEvent.id} event={data.event.marketEvent} />}
+              {data.event.superOffer && <div className="ol-super-offer-banner" role="status"><strong>⚡ Supertilbud · {data.beers.find((b) => b.id === data.event.superOffer?.beerId)?.name}</strong><span>{money(data.event.superOffer.price)} kr/l · {data.event.superOffer.remainingPurchases} tilbudskjøpere igjen · Førstemann til mølla</span></div>}
+            </div>
+          )}
           {!kiosk && (beerId || customerId) && (
-            <Link className="ol-detail-back" to={`/olbors/${eventId}${customerId ? "?view=customers" : ""}`}>← {customerId ? "Tilbake til deltakerne" : "Tilbake til børsen"}</Link>
+            <Link className="ol-detail-back" to={`/olbors/${eventId}${returnRanking ? `?view=rankings&list=${returnRanking}` : customerId ? "?view=customers" : ""}`}>
+              ← {returnRanking ? "Tilbake til topplistene" : customerId ? "Tilbake til deltakerne" : "Tilbake til børsen"}
+            </Link>
           )}
           {detailBeer && eventId && (
             <BeerDetails
@@ -699,7 +685,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
               history={history}
               stats={beerStats}
               onBuy={() => void startPurchase(detailBeer)}
-              canBuy={data.event.status === "live" && detailBeer.active && !busy}
+              busy={busy}
+              notForSale={!detailBeer.active ? "Ikke tilgjengelig" : data.event.status !== "live" ? "Børsen er ikke åpen" : detailBeer.volumes.every((serving) => serving.stock === 0) ? "Utsolgt" : undefined}
+              endsAt={data.event.ends_at}
               customers={data.customers}
             />
           )}
@@ -724,36 +712,27 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
           {!closedOverview && (tab === "market" || kiosk) &&
             !beerId &&
             !customerId &&
-            data.beers.length > 0 && (
+            data.beers.some((b) => b.active && !b.fixed_price) && (
               <div className="ol-grid ol-market-movers">
                 {[
                   ["Vinnere siste timen", true],
                   ["Tapere siste timen", false],
-                ].map(([title, winners]) => (
-                  <section className="ol-card" key={String(title)}>
+                ].map(([title, winners]) => {
+                  const movers = data.beers
+                    .filter((b) => b.active && !b.fixed_price && (winners ? hourlyPercent(b) > 0 : hourlyPercent(b) < 0))
+                    .sort((a, b) => winners ? hourlyPercent(b) - hourlyPercent(a) : hourlyPercent(a) - hourlyPercent(b))
+                    .slice(0, 3);
+                  return <section className="ol-card" key={String(title)}>
                     <h2>{title}</h2>
-                    {[...data.beers]
-                      .filter((b) => b.active)
-                      .sort((a, b) =>
-                        winners
-                          ? hourlyPercent(b) - hourlyPercent(a)
-                          : hourlyPercent(a) - hourlyPercent(b),
-                      )
-                      .slice(0, 3)
-                      .map((b) => (
+                    {movers.map((b) => (
                         <div className="ol-row" key={b.id}>
-                          <Link to={`/olbors/${eventId}/beer/${b.id}`}>
-                            {b.name}
-                            <small className="ol-mover-price">
-                              {money(b.current_price)} kr/l
-                            </small>
-                          </Link>
+                          {kiosk ? <span>{b.name}</span> : <Link to={`/olbors/${eventId}/beer/${b.id}`}>{b.name}</Link>}
                           <strong>{money(hourlyPercent(b))}%</strong>
                         </div>
                       ))}
-                    <small>Endring siste 60 minutter</small>
-                  </section>
-                ))}
+                    <small>{movers.length ? "Endring siste 60 minutter" : winners ? "Ingen prisøkninger siste time." : "Ingen prisfall siste time."}</small>
+                  </section>;
+                })}
               </div>
             )}
           {!closedOverview && (tab === "market" || kiosk) && !customerId && !beerId && (
@@ -767,100 +746,85 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                       per liter
                     </span>
                   </div>
-                  <LiveIndicator
-                    status={data.event.status}
-                    connected={connected}
-                  />
                 </div>
               )}
-              {data.beers
-                .filter(
-                  (b) =>
-                    (kiosk ? b.active : true) && (!beerId || b.id === beerId),
-                )
+              {marketBeers.length === 0 && <p className="ol-market-empty">Ingen øl er lagt ut på børsen ennå.</p>}
+              {marketBeers
                 .sort((a, b) => a.position - b.position)
-                .slice(
-                  kiosk ? (kioskPage % kioskPageCount) * 6 : 0,
-                  kiosk ? (kioskPage % kioskPageCount) * 6 + 6 : undefined,
-                )
-                .map((b) => (
-                  <article
-                    className={`ol-card ol-beer ${!b.active ? "ol-inactive" : ""}`}
+
+                .map((b) => {
+                  const soldOut = b.volumes.every((serving) => serving.stock === 0);
+                  return <article
+                    className={`ol-card ol-beer ${b.fixed_price ? "ol-market-fixed" : "ol-market-variable"} ${!b.active ? "ol-inactive" : ""}`}
                     key={b.id}
                   >
                     <div className="ol-beer-heading">
                       <img className="ol-mobile-beer-image" src={b.image_url || defaultBeerIcon} alt="" />
-                      <Link to={`/olbors/${eventId}/beer/${b.id}`}>
-                        <h2>{b.name}</h2>
-                      </Link>
-                      <p>
-                        {b.abv}% · {b.style}
-                      </p>
+                      <h2>{kiosk ? b.name : <Link to={`/olbors/${eventId}/beer/${b.id}`}>{b.name}</Link>}</h2>
+                      <p>{b.abv}%{b.style ? ` · ${b.style}` : ""}</p>
+                      {b.promotion && <PromotionBadge promotion={b.promotion} compact />}
                     </div>
                     <strong className="ol-price">
                       {money(b.current_price)} <small>kr/l</small>
+                      {!kiosk && (b.fixed_price ? <span className="ol-gauge-hour">Fast pris</span> : <MobileHourlyChange change={b.last_hours_change ?? 0} />)}
                     </strong>
-                    <PriceRange
+                    {b.fixed_price ? <span className="ol-fixed-price">Fast pris</span> : <PriceRange
                       name={b.name}
                       price={b.current_price}
                       min={b.min_price}
                       max={b.max_price}
                       base={b.base_price}
-                    />
-                    <p
-                      className={`ol-change ${(b.last_hours_change ?? 0) > 0 ? "ol-up" : (b.last_hours_change ?? 0) < 0 ? "ol-down" : "ol-flat"}`}
-                    >
-                      {(b.last_hours_change ?? 0) > 0
-                        ? "↗"
-                        : (b.last_hours_change ?? 0) < 0
-                          ? "↘"
-                          : "—"}{" "}
-                      {money(b.last_hours_change ?? 0)} siste time
-                    </p>
-                    <p className="ol-volumes">
-                      {b.volumes
-                        .map(
-                          (v) =>
-                            `${v.volume_ml} ml${v.stock == null ? "" : ` (${v.stock} igjen)`}`,
-                        )
-                        .join(" · ")}
-                    </p>
+                      change={b.last_hours_change ?? 0}
+                    />}
+                    {!kiosk && !b.fixed_price && <PriceGauge name={b.name} price={b.current_price} min={b.min_price} max={b.max_price} />}
                     {!kiosk && (
                       <div className="ol-actions">
                         <button
                           className="ol-buy-button"
                           disabled={
                             busy ||
-                            !b.active ||
+                            !b.active || soldOut ||
                             data.event.status !== "live"
                           }
                           onClick={() => void startPurchase(b)}
                         >
-                          Kjøp
+                          {!b.active ? "Skjult" : soldOut ? "Utsolgt" : data.event.status !== "live" ? "Ikke åpen" : <><OlborsTabIcon icon="cart" /> Kjøp</>}
                         </button>
                       </div>
                     )}
-                  </article>
-                ))}
+                  </article>;
+                })}
             </div>
           )}
-          {!closedOverview && (tab === "customers" || tab === "market" || kiosk) &&
-            !beerId &&
-            !customerId && (
-              <>
-                {(tab === "customers" || kiosk) && (
-                  <div className="ol-grid ol-rankings-grid">
-                    {rankings("liters", "Mest væske konsumert", "L")}
-                    {rankings("spend", "Høyest barregning", "kr")}
-                    {rankings(data.event.status === "closed" ? "peakBac" : "bac", data.event.status === "closed" ? "Høyeste toppromille" : "Estimert promille", "‰")}
-                  </div>
-                )}
-                {(tab === "customers" || kiosk) && (
-                  <small>
-                    Promille er et grovt underholdningsestimat, ikke en måling.
-                  </small>
-                )}
-                {!kiosk && (
+          {!kiosk && tab === "rankings" && !beerId && !customerId && (
+            <section className="ol-card ol-leaderboard">
+              <div className="ol-section-heading">
+                <h2>Topplister</h2>
+                {selectedCustomer && <button type="button" onClick={() => navigate(`/olbors/${eventId}/customer/${selectedCustomer.id}`)}>Min profil</button>}
+              </div>
+              <nav className="ol-ranking-tabs" aria-label="Velg toppliste">
+                {RANKINGS.map(({ field, short, icon }) => <button key={field} type="button" aria-pressed={ranking === field} onClick={() => setRanking(field)}><OlborsTabIcon icon={icon} />{short}</button>)}
+              </nav>
+              <h3>{rankingConfig.label}</h3>
+              {ranking === "alcoholUnits" && <p className="ol-leaderboard-help">{ALCOHOL_UNIT_HELP}</p>}
+              {ranking === "bac" && <p className="ol-leaderboard-help">{BAC_HELP}</p>}
+              {!data.customers.length && <p>Ingen deltakere ennå.</p>}
+              <ol className="ol-ranking-list">
+                {sortedRanking(ranking).map((c, i) => {
+                  const value = rankValue(c, ranking);
+                  return <li key={c.id}>
+                    <Link className="ol-ranking-row" to={`/olbors/${eventId}/customer/${c.id}?from=rankings&list=${ranking}`}>
+                      <span className="ol-ranking-place" aria-label={value == null ? "Ikke rangert" : `Plass ${i + 1}`}>{value == null ? "–" : i + 1}</span>
+                      <CustomerAvatar name={c.name} src={c.profile_image_url} />
+                      <span>{c.name}{c.id === data.myCustomerId && <small> · Deg</small>}</span>
+                      <strong>{value == null ? "–" : `${money(value)} ${rankingConfig.unit}`}</strong>
+                    </Link>
+                  </li>;
+                })}
+              </ol>
+            </section>
+          )}
+          {!kiosk && tab === "customers" && !beerId && !customerId && (
                   <section className="ol-card">
                     <div className="ol-section-heading">
                       <h2>Deltakere</h2>
@@ -873,8 +837,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                         )}
                       </div>
                     </div>
+                    {!data.customers.length && <p className="ol-view-empty">Ingen deltakere ennå.{data.isAdmin ? " Legg til en deltaker, eller bli med selv." : ""}</p>}
                     {[...data.customers]
-                      .sort((a, b) => b.spend - a.spend)
+                      .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name, "nb-NO"))
                       .map((c) => (
                         <div className="ol-row ol-participant-row" key={c.id}>
                           <Link
@@ -900,22 +865,20 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                         </div>
                       ))}
                   </section>
-                )}
-              </>
-            )}
+          )}
           {!closedOverview && (tab === "history" ||
             tab === "market" ||
             kiosk ||
             beerId ||
             customerId) && (
-            <section className="ol-card">
-              <h2>{customerId ? "Deltakerens kjøpshistorikk" : data.event.status === "closed" && tab === "history" ? "Børsens kjøpshistorikk" : "Siste kjøp"}</h2>
-              {tab === "market" && !beerId && !customerId && !kiosk && (
-                <button onClick={() => setTab("history")}>
-                  Se hele historikken
-                </button>
-              )}
-              <div className="ol-table">
+            <section className="ol-card ol-purchases">
+              <div className="ol-purchases-heading">
+                <h2>{customerId ? "Deltakerens kjøpshistorikk" : tab === "history" ? "Kjøpshistorikk" : "Siste kjøp"}</h2>
+                {tab === "market" && !beerId && !customerId && !kiosk && (
+                  <button onClick={() => setTab("history")}>Se hele historikken</button>
+                )}
+              </div>
+              {txs.length > 0 && <div className="ol-table">
                 <table>
                   <thead>
                     <tr>
@@ -951,6 +914,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                                 {t.customer_name}
                               </Link>
                             )}
+                            {t.buyer_name && <small className="ol-gift-origin">{customerId === t.buyer_customer_id && customerId !== t.customer_id ? `Kjøpt til ${t.customer_name ?? "Ukjent deltaker"}` : `Kjøpt av ${t.buyer_name}`}</small>}
                           </td>
                           <td>
                             {kiosk ? (
@@ -966,39 +930,29 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                           <td>
                             {t.qty} × {t.volume_ml} ml
                           </td>
-                          <td>{money(t.total_price ?? t.unit_price)} kr</td>
+                          <td>{t.buyer_customer_id && customerId === t.customer_id && customerId !== t.buyer_customer_id ? "Ikke belastet" : `${money(t.total_price ?? t.unit_price)} kr`}</td>
                         </tr>
                       ))}
                   </tbody>
                 </table>
-              </div>
-              {!txs.length && <p>Ingen kjøp ennå.</p>}
-              {!kiosk && (tab === "history" || beerId || customerId) && (
-                <div className="ol-actions">
-                  <button
-                    disabled={offset === 0}
-                    onClick={() => setOffset(Math.max(0, offset - 100))}
-                  >
-                    Forrige
-                  </button>
-                  <span>
-                    {offset + (txs.length ? 1 : 0)}–{offset + txs.length} av{" "}
-                    {receiptPage.total}
-                  </span>
-                  <button
-                    disabled={offset + 100 >= receiptPage.total}
-                    onClick={() => setOffset(offset + 100)}
-                  >
-                    Neste
-                  </button>
+              </div>}
+              {pagedReceipts && !currentReceipts ? <p role="status" className="ol-view-empty">Henter kjøpshistorikk …</p>
+                : currentReceipts?.error && pagedReceipts ? <p role="alert" className="ol-view-empty">{currentReceipts.error}</p>
+                  : !txs.length && <p className="ol-view-empty">Ingen kjøp ennå.</p>}
+              {pagedReceipts && currentReceipts && !currentReceipts.error && currentReceipts.total > 100 && (
+                <div className="ol-purchases-pager">
+                  <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Forrige</button>
+                  <span>{offset + 1}–{offset + txs.length} av {currentReceipts.total}</span>
+                  <button disabled={offset + 100 >= currentReceipts.total} onClick={() => setOffset(offset + 100)}>Neste</button>
                 </div>
               )}
             </section>
           )}
           {tab === "admin" && data.isAdmin && !kiosk && (
             <>
+              <div className="ol-admin-kiosk"><button type="button" onClick={openKiosk}>Åpne kiosk</button></div>
               <nav className="ol-admin-sections" aria-label="Administrasjonsområder">
-                {[["events", "Markedshendelser", "Børskrakk, boom og automatikk"], ["offers", "Supertilbud", "Tilbudspris og førstemann til mølla"], ["checkout", "Kurtasje og rabatter", "Personlige kjøpsregler"], ["pricing", "Prisalgoritme", "Kjøpstrykk og tapsvern"], ["beers", "Øl og lager", "Bilder, priser og serveringer"], ["roles", "Brukerroller", "Administratorer og deltakere"]].map(([id, label, description]) => <a key={id} href={`#ol-admin-${id}`}><strong>{label}</strong><small>{description}</small></a>)}
+                {[["events", "Markedshendelser", "Børskrakk, boom og automatikk"], ["offers", "Supertilbud", "Tilbudspris og førstemann til mølla"], ["promotions", "Rabatt på et øl", "Tidsbegrenset eller for neste kjøp"], ["checkout", "Kurtasje og rabatter", "Personlige kjøpsregler"], ["pricing", "Prisalgoritme", "Kjøpstrykk og tapsvern"], ["beers", "Øl og lager", "Bilder, priser og serveringer"], ["roles", "Brukerroller", "Administratorer og deltakere"]].map(([id, label, description]) => <a key={id} href={`#ol-admin-${id}`}><strong>{label}</strong><small>{description}</small></a>)}
               </nav>
               {data.event.house && <HouseSummary house={data.event.house} />}
               {data.event.offerSettings && <SuperOfferControls key={JSON.stringify(data.event.offerSettings)} settings={data.event.offerSettings} offer={data.event.superOffer ?? null} beers={data.beers} busy={busy}
@@ -1021,6 +975,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                   <button disabled={busy}>Lagre kjøpsgrense</button>
                 </form>
               </section>
+              <BeerPromotionControls beers={data.beers} live={data.event.status === "live"} busy={busy}
+                onStart={(id, request) => action(() => appApi.post(`/olbors/${eventId}/beers/${id}/promotion`, request))}
+                onStop={(id) => action(() => appApi.delete(`/olbors/${eventId}/beers/${id}/promotion`))} />
               {data.event.pricingSettings && data.event.house && <PricingControls
                 key={JSON.stringify(data.event.pricingSettings)}
                 settings={data.event.pricingSettings} house={data.event.house} busy={busy}
@@ -1204,78 +1161,95 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
         </>
       )}
       {buy && (
-        <div
-          className="ol-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Kjøp øl"
-        >
-          <form
-            className="ol-card"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void action(async () => {
-                await appApi.post(`/olbors/${eventId}/purchases`, {
-                  requestId: retryId,
-                  beerId: buy.id,
-                  quoteId: quote?.id,
-                  qty,
-                  volume_ml: volume,
-                  expectedPrice: quote?.expectedPrice,
-                });
-                setBuy(null);
-              }).then((ok) => { if (!ok) setQuoteNonce((n) => n + 1); });
-            }}
-          >
-            <h2>Kjøp {buy.name}</h2>
-            <div className="ol-checkout-person"><CustomerAvatar name={selectedCustomer?.name ?? user?.name ?? "Deg"} src={selectedCustomer?.profile_image_url} /><strong>{selectedCustomer?.name ?? user?.name}</strong></div>
-            <label>
-              Volum
-              <select
-                value={volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-              >
-                {buy.volumes.map((v) => (
-                  <option key={v.volume_ml} value={v.volume_ml}>
-                    {v.volume_ml} ml
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Antall
-              <input
-                type="number"
-                min={1}
-                max={maxUnitsPerPurchase}
-                step={1}
-                value={qty}
-                onChange={(e) => setQty(Number(e.target.value))}
-                required
-              />
-              <small>Maks {maxUnitsPerPurchase} {maxUnitsPerPurchase === 1 ? "enhet" : "enheter"} per kjøp</small>
-            </label>
-            {quoteLoading && <p role="status">Beregner totalpris …</p>}
-            {quote && <div className="ol-checkout-totals">
-              <p><span>Ølpris{quote.superOfferApplied ? " · Supertilbud" : ""}</span><strong>{money(quote.subtotal)} kr</strong></p>
-              <p><span>Kurtasje</span><strong>{money(quote.commissionFee)} kr</strong></p>
-              {quote.adjustments.map((adjustment, index) => <p key={index} className={adjustment.percent < 0 ? "ol-up" : "ol-down"}><span>{adjustment.name}</span><strong>{adjustment.percent > 0 ? "+" : ""}{money(adjustment.percent)} %</strong></p>)}
-              {quote.adjustments.length > 0 && <small>Prosenten gjelder ølprisen. Kurtasje legges til etterpå.</small>}
-              <p className="ol-checkout-total"><span>Total</span><strong>{money(quote.total)} kr</strong></p>
-            </div>}
-            <div className="ol-actions">
-              <button disabled={busy || quoteLoading || !quote}>Bekreft kjøp</button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setBuy(null)}
-              >
-                Avbryt
-              </button>
+        <dialog ref={buyDialog} className="ol-modal ol-purchase-dialog" aria-labelledby="ol-purchase-title"
+          onCancel={(e) => { e.preventDefault(); if (!checkoutInFlight.current) setBuyId(null); }}
+          onClick={(e) => { if (e.target === e.currentTarget && !checkoutInFlight.current) setBuyId(null); }}>
+          <form className="ol-card ol-purchase-card" onSubmit={async (e) => {
+            e.preventDefault();
+            if (!currentQuote || busy || checkoutInFlight.current) return;
+            const key = JSON.stringify([buy.id, volume, qty, effectiveRecipientId]);
+            const request = purchaseRequest.current?.key === key ? purchaseRequest.current : { key, id: crypto.randomUUID() };
+            purchaseRequest.current = request;
+            checkoutInFlight.current = true;
+            setBusy(true); setCheckoutError("");
+            try {
+              await appApi.post(`/olbors/${eventId}/purchases`, {
+                requestId: request.id, beerId: buy.id, quoteId: currentQuote.id, qty, volume_ml: volume,
+                expectedPrice: currentQuote.expectedPrice, ...(effectiveRecipientId ? { recipientId: effectiveRecipientId } : {}),
+              });
+              setBuyId(null);
+              await load().catch(() => {});
+            } catch (e) {
+              setCheckoutError(message(e));
+              await load().catch(() => {});
+              setQuoteNonce((n) => n + 1);
+            } finally {
+              checkoutInFlight.current = false;
+              setBusy(false);
+            }
+          }}>
+            <header className="ol-purchase-header">
+              <div><span className="ol-purchase-eyebrow">Ølbørs · Kjøp øl</span><h2 id="ol-purchase-title">{buy.name}</h2></div>
+              <button className="ol-purchase-close" type="button" disabled={busy} aria-label="Lukk kjøpet" onClick={() => setBuyId(null)}>×</button>
+            </header>
+            <div className="ol-purchase-fields">
+              {buy.allow_buy_for_others && <>
+                <div className="ol-gift-toggle" role="group" aria-label="Hvem er kjøpet til?">
+                  {[false, true].map((gift) => <button key={String(gift)} type="button" disabled={busy || (gift && !recipients.length)} aria-pressed={isGift === gift} onClick={() => {
+                    if (isGift === gift) return;
+                    setBuyForOthers(gift); setRecipientId(""); setCheckoutError("");
+                  }}>{gift ? "Kjøp til andre" : "Kjøp til meg"}</button>)}
+                </div>
+                {isGift && <label htmlFor="ol-purchase-recipient">Mottaker
+                  <select id="ol-purchase-recipient" required disabled={busy} value={effectiveRecipientId} onChange={(e) => { setRecipientId(e.target.value); setCheckoutError(""); }}>
+                    <option value="">Velg mottaker</option>
+                    {recipients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </label>}
+              </>}
+              {buy.allow_buy_for_others && !recipients.length && <p className="ol-purchase-hint">Ingen andre har blitt med på børsen ennå.</p>}
+              {isGift && chosenRecipient && !awaitingRecipient && <div className="ol-purchase-recipient">
+                <CustomerAvatar name={chosenRecipient.name} src={chosenRecipient.profile_image_url} />
+                <div><strong>Til {chosenRecipient.name}</strong><small>Beløpet legges på din barregning. Mottakeren ser hvem som kjøpte.</small></div>
+              </div>}
+              {(buy.volumes.length === 1 && maxUnitsPerPurchase === 1) ? (
+                <p className="ol-serving-summary"><span>Servering</span><strong>1 × {buy.volumes[0].volume_ml} ml</strong></p>
+              ) : <div className="ol-purchase-quantity">
+                <label>Volum
+                  <select value={volume} disabled={busy} onChange={(e) => {
+                    const next = Number(e.target.value);
+                    const serving = buy.volumes.find((entry) => entry.volume_ml === next);
+                    setVolume(next); setQty((count) => Math.max(1, Math.min(count, serving?.stock ?? maxUnitsPerPurchase)));
+                    setCheckoutError("");
+                  }}>
+                    {buy.volumes.map((v) => <option disabled={v.stock === 0} key={v.volume_ml} value={v.volume_ml}>{v.volume_ml} ml{v.stock === 0 ? " · Utsolgt" : ""}</option>)}
+                  </select>
+                </label>
+                {maxUnitsPerPurchase > 1 && <label>Antall
+                  <input type="number" min={1} max={Math.max(1, quantityLimit)} step={1} value={qty} disabled={busy} onChange={(e) => {
+                    setQty(Number(e.target.value)); setCheckoutError("");
+                  }} required />
+                </label>}
+              </div>}
+              {!purchasable && <p className="ol-purchase-hint">{data?.event.status !== "live" || !buy.active ? "Kjøpet er ikke tilgjengelig lenger." : "Denne serveringen er utsolgt."}</p>}
+              {purchasable && qty > quantityLimit && <p className="ol-purchase-hint">Bare {quantityLimit} igjen. Velg et lavere antall.</p>}
+              {currentQuote && <div className="ol-checkout-totals">
+                <p><span>{buy.fixed_price ? "Fast pris" : "Ølpris"}{currentQuote.superOfferApplied ? " · Supertilbud" : ""}</span><strong>{money(currentQuote.subtotal)} kr</strong></p>
+                {currentQuote.adjustments.map((adjustment, index) => <p key={index} className={adjustment.percent < 0 ? "ol-up" : "ol-down"}><span>{adjustment.name}</span><strong>{adjustment.percent > 0 ? "+" : ""}{money(adjustment.percent)} %</strong></p>)}
+                {currentQuote.adjustments.length > 0 && <p><span>Pris etter rabatt og påslag</span><strong>{money(currentQuote.adjustedSubtotal)} kr</strong></p>}
+                {(currentQuote.promotionDiscount ?? 0) > 0 && <p className="ol-up"><span>Øltilbud (−{currentQuote.promotionPercent} %)</span><strong>−{money(currentQuote.promotionDiscount ?? 0)} kr</strong></p>}
+                {currentQuote.commissionFee !== 0 && <p><span>Kurtasje</span><strong>{money(currentQuote.commissionFee)} kr</strong></p>}
+                {effectiveRecipientId && <p><span>Prisjustering ved gavekjøp</span><strong>{(currentQuote.recipientAdjustment ?? 0) > 0 ? "+" : ""}{money(currentQuote.recipientAdjustment ?? 0)} kr</strong></p>}
+              </div>}
+              {activeCheckout?.error && <div className="ol-purchase-error" role="alert"><p>{activeCheckout.error}</p><button type="button" disabled={busy} onClick={() => setQuoteNonce((n) => n + 1)}>Hent pris på nytt</button></div>}
+              {checkoutError && <p className="ol-purchase-error" role="alert">{checkoutError}</p>}
             </div>
-            {error && <p role="alert">{error}</p>}
+            <footer className="ol-purchase-footer">
+              <p className="ol-checkout-total" aria-live="polite"><span>Du betaler</span><strong>{currentQuote ? `${money(currentQuote.total)} kr` : quoteLoading ? "Henter pris …" : "–"}</strong></p>
+              <button type="submit" disabled={busy || !currentQuote}><OlborsTabIcon icon="cart" /> {busy ? "Registrerer kjøpet …" : "Bekreft kjøp"}</button>
+            </footer>
           </form>
-        </div>
+        </dialog>
       )}
       {profileWarning && <div className="ol-modal" role="dialog" aria-modal="true" aria-label="Fyll ut profilen">
         <section className="ol-card"><h2>Fyll ut profilen før du kjøper</h2><p>Du må fylle ut vekt, høyde, skostørrelse, kjønn, arbeidsforhold og sivilstatus først. Eventuelle ekstra felt som brukes av børsens kjøpsregler, må også fylles ut.</p>
@@ -1332,6 +1306,15 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 </label>
               ))}
             </div>
+            <fieldset className="ol-beer-rules">
+              <legend>Kjøpsregler for ølet</legend>
+              <label className="ol-inline-check"><input name="fixed_price" type="checkbox" defaultChecked={editing.fixed_price} /> Fast pris, uten børsregler, påslag eller kurtasje</label>
+              <small>Grunnpris pr. liter brukes også som fast pris. Sett den til 0 for gratis serveringer.</small>
+              <label className="ol-inline-check"><input name="allow_buy_for_others" type="checkbox" defaultChecked={editing.allow_buy_for_others} /> Tillat kjøp til andre deltakere</label>
+              <label>Prisjustering ved kjøp til andre (kr per servering)
+                <input name="other_price_adjustment" type="number" step="0.01" defaultValue={editing.other_price_adjustment ?? 0} />
+              </label>
+            </fieldset>
             <BeerImagePicker key={editing.id || "new"} initialImage={editing.image_url} />
             <label>
               Volum og lager (ml:antall, komma mellom volum)

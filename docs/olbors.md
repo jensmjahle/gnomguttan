@@ -15,8 +15,11 @@ The old Vue/PostgreSQL service is not needed for normal operation.
 - Members join using their Gnomguttan identity. Historic customer records remain
   available. Admins can link them to users and merge a newly joined customer into
   a historic customer, preserving receipts and recording original customer IDs.
-- Customer profiles, volume/spend/promille rankings, beer statistics, chart ranges,
-  complete paginated transaction history and hourly winners/losers.
+- Customer profiles, beer statistics, chart ranges, complete paginated transaction
+  history and hourly winners/losers. The rankings show every participant by
+  recorded volume, bar bill, estimated current BAC or alcohol units. One unit
+  is 12 g of pure alcohol (about 330 ml beer at 4.5% or 40 ml spirits at 40%).
+  BAC is an estimate, not a measurement or an indication of fitness to drive.
 - Server-calculated receipts include volume scaling, configurable fixed/profile
   commission in kroner and percent adjustments. Historic receipts keep their
   original totals. Client-supplied totals are ignored. Stale quotes require review.
@@ -24,6 +27,23 @@ The old Vue/PostgreSQL service is not needed for normal operation.
   including imported exchanges without the field). The server enforces the limit
   inside the atomic purchase update. The dialog respects live limit changes.
   Existing receipts and idempotent retries remain valid after lowering the limit.
+  Admins can set a drink to a fixed base price (kr/L). It still respects stock
+  and the order quantity limit, but changes neither market prices nor checkout
+  surcharge/discount rules. The optional “buy for someone else” setting accepts
+  a separate price adjustment per serving. The buyer is charged; the recipient
+  gets the drink volume, alcohol units and estimated BAC, and sees who bought it.
+  Both participants can find the gift in their history. Kompis-rabatt is an optional
+  participant adjustment (0% turns it off). After the buyer has given the
+  configured number of servings to other participants in that exchange, their
+  later purchases at market price receive the configured percentage discount.
+  Gifts at fixed price count toward the threshold, but fixed-price orders stay exempt.
+  Admins can start a live percentage discount on a single active market-price
+  beer, capped by time or by a number of completed purchases. It can stack with
+  other checkout adjustments and is applied before commission and recipient
+  adjustments. The transaction consumes at most one slot, only after the
+  purchase succeeds; a stale quote must be refreshed. Fixed-price beer stays exempt.
+  A new quote is needed if the recipient, serving quantity or price configuration changes; reopening checkout does not reroll
+  a random adjustment within the configured interval.
   Idempotency keys prevent duplicate purchases. The receipt's `unit_price` field
   retains the legacy meaning (the entire receipt including quantity and commission);
   `total_price` makes that meaning explicit. Spend totals count each receipt once.
@@ -37,7 +57,12 @@ An exchange admin can open `/olbors/:eventId/kiosk?key=...`. This route has no
 Gnomguttan navbar, footer or login requirement. The unguessable key grants only
 read access and can be rotated by an exchange admin. Customer private profile
 fields are omitted. QR codes and the fullscreen button are removed from the kiosk.
-On desktop, six beers are shown per page, rotating every 15 seconds when needed.
+At TV widths the kiosk balances drink cards over two rows and adapts the number
+of columns to the actual available width. It rotates pages when needed. Four
+top-three podiums stay at the right, and the turnover chart is based on the
+total NOK receipts per beer across the exchange. New purchases and records
+have a brief confetti notice; a new boom or crash has a single color pulse,
+disabled if reduced motion is requested.
 The browser can still be put into fullscreen using its normal controls.
 
 ## Storage and deployment

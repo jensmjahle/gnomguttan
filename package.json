@@ -12,7 +12,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "start": "node server/index.js",
     "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
-    "test:olbors": "node --test server/olbors.test.js",
+    "test:olbors": "node --test server/olbors.test.js server/olbors-kiosk.test.js",
     "test:release": "node --test scripts/release/release.test.js",
     "test:comments": "node --test server/comments.test.js",
     "test:notifications": "node --test server/notifications.test.js",

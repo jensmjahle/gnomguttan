@@ -38,6 +38,8 @@ export function houseMetrics(beers, transactions) {
   }
   return { revenue: cents(revenue), cost: cents(cost), balance: cents(revenue - cost), estimatedReceipts };
 }
+export const marketHouseMetrics = (beers, transactions) => houseMetrics(beers, transactions.filter((tx) => !tx.fixed_price_purchase));
+
 export function protectionActive(metrics, settings, previous = false) {
   return settings.houseProtection && (metrics.balance < -settings.lossLimit || (settings.lossLimit > 0 && metrics.balance <= -settings.lossLimit) || (previous && metrics.balance < -settings.lossLimit * 0.5));
 }
@@ -47,13 +49,13 @@ export function quoteNeedsProtection(metrics, settings, revenue, cost) {
 // A quoted sale is never silently repriced. The API commits this floor first
 // and requests a new confirmation before any stock or receipt is changed.
 export function emergencyPrices(beers, settings) {
-  return beers.map((beer) => beer.active ? { ...beer, current_price: clamp(Math.ceil(Math.max(beer.current_price, referenceCost(beer) * (1 + settings.recoveryMarkupPercent / 100)) * 100 - 1e-9) / 100, beer.min_price, beer.max_price) } : beer);
+  return beers.map((beer) => beer.active && !beer.fixed_price ? { ...beer, current_price: clamp(Math.ceil(Math.max(beer.current_price, referenceCost(beer) * (1 + settings.recoveryMarkupPercent / 100)) * 100 - 1e-9) / 100, beer.min_price, beer.max_price) } : beer);
 }
 export function recalculate(beers, transactions, boughtId, qty, options = {}) {
   const settings = pricingSettings(options.settings),
-    metrics = houseMetrics(beers, transactions),
+    metrics = marketHouseMetrics(beers, transactions),
     emergency = protectionActive(metrics, settings, options.emergency);
-  const rows = beers.filter((beer) => beer.active).map((beer) => ({ ...beer }));
+  const rows = beers.filter((beer) => beer.active && !beer.fixed_price).map((beer) => ({ ...beer }));
   const reference = (beer) => Math.max(1, Math.abs(beer.base_price));
   const last = transactions.at(-1);
   const volumeMl = options.volumeMl ?? (last?.event_beer_id === boughtId ? last.volume_ml : 500);
