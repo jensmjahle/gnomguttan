@@ -12,6 +12,8 @@ type Trade = {
   id: string;
   customerId: string;
   customer: string;
+  buyer_customer_id?: string;
+  buyer_name?: string;
   pricePerLiter: number | null;
   total: number;
   qty: number;
@@ -277,8 +279,8 @@ export function BeerDetails({
       </strong>
       {t && (
         <>
-          <Link className="ol-trade-person" to={`/olbors/${eventId}/customer/${t.customerId}`}>
-            <CustomerAvatar name={t.customer} src={customers.find((c) => c.id === t.customerId)?.profile_image_url} /><span>{t.customer}</span>
+          <Link className="ol-trade-person" to={`/olbors/${eventId}/customer/${t.buyer_customer_id ?? t.customerId}`}>
+            <CustomerAvatar name={t.buyer_name ?? t.customer} src={customers.find((c) => c.id === (t.buyer_customer_id ?? t.customerId))?.profile_image_url} /><span>{t.buyer_name ?? t.customer}</span>
           </Link>
           <small>{time(t.timestamp)}</small>
         </>

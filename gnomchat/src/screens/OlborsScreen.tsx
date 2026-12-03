@@ -212,7 +212,7 @@ function PriceHistory({ exchangeId, beer, version, currency }: { exchangeId: str
           {stats.data.recentTrades.slice(0, 8).map((trade, index) => (
             <View key={trade.id}>
               {index ? <Divider /> : null}
-              <Row title={`${trade.customer}${trade.buyer_name ? ` (fra ${trade.buyer_name})` : ''}`} subtitle={`${trade.qty} × ${trade.volume_ml} ml · ${money(trade.total)} ${currency}`} chevron={false} />
+              <Row title={`${trade.customer}${trade.buyer_name ? ` · Kjøpt av ${trade.buyer_name}` : ''}`} subtitle={`${trade.qty} × ${trade.volume_ml} ml · ${money(trade.total)} ${currency}`} chevron={false} />
             </View>
           ))}
         </Section>
@@ -231,6 +231,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const [buyForOthers, setBuyForOthers] = useState(false);
   const [recipientId, setRecipientId] = useState<string | null>(null);
   const [recipientSearch, setRecipientSearch] = useState('');
+  const [recipientOpen, setRecipientOpen] = useState(false);
   const [quoted, setQuoted] = useState<{ key: string; quote: Quote } | null>(null);
   const [nonce, setNonce] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -314,19 +315,37 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
           ) : null}
           {beer.allow_buy_for_others && recipients.length > 0 ? (
             <>
-              <T weight={600} muted>Kjøp til</T>
-              <View style={styles.wrap}>
-                <Chip label="Meg selv" selected={!buyForOthers} onPress={() => { if (!busy) { setError(''); setBuyForOthers(false); } }} />
-                <Chip label="En annen" selected={buyForOthers} onPress={() => { if (!busy) { setError(''); setBuyForOthers(true); } }} />
+              <View style={styles.wrap} accessibilityLabel="Hvem er kjøpet til?">
+                <Chip label="Kjøp til meg" selected={!buyForOthers} onPress={() => { if (!busy && buyForOthers) { setError(''); setBuyForOthers(false); setRecipientId(null); setRecipientOpen(false); } }} />
+                <Chip label="Kjøp til andre" selected={buyForOthers} onPress={() => { if (!busy && !buyForOthers) { setError(''); setBuyForOthers(true); setRecipientSearch(''); } }} />
               </View>
               {buyForOthers ? (
-                <>
-                  {recipients.length > 8 ? <Field label="Finn mottaker" value={recipientSearch} onChangeText={setRecipientSearch} /> : null}
-                  <View style={styles.wrap}>{recipients.filter(({ id, name }) => id === recipientKey || name.toLocaleLowerCase('nb-NO').includes(recipientSearch.trim().toLocaleLowerCase('nb-NO'))).map((entry) => (
-                    <Chip key={entry.id} label={entry.name} selected={entry.id === recipientKey} onPress={() => { if (!busy) { setError(''); setRecipientId(entry.id); } }} />
-                  ))}</View>
-                  {recipient ? <T size={13} muted>Kjøpet føres på {recipient.name} sin barregning, med deg som avsender.</T> : <T size={13} muted>Velg en mottaker for å se prisen.</T>}
-                </>
+                <Card>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={recipient ? `Mottaker: ${recipient.name}` : 'Velg mottaker'}
+                    accessibilityState={{ expanded: recipientOpen, disabled: busy }}
+                    disabled={busy}
+                    onPress={() => { setRecipientSearch(''); setRecipientOpen((open) => !open); }}
+                    style={[styles.line, { minHeight: 44 }]}
+                  >
+                    <T weight={600} style={{ flex: 1 }}>{recipient?.name ?? 'Velg mottaker'}</T>
+                    <Ionicons name={recipientOpen ? 'chevron-up' : 'chevron-down'} size={18} color={tokens.textMuted} />
+                  </Pressable>
+                  {recipientOpen ? (
+                    <>
+                      {recipients.length > 8 ? <Field label="Finn mottaker" value={recipientSearch} onChangeText={setRecipientSearch} /> : null}
+                      {recipients.filter(({ name }) => name.toLocaleLowerCase('nb-NO').includes(recipientSearch.trim().toLocaleLowerCase('nb-NO'))).map((entry) => (
+                        <Pressable key={entry.id} accessibilityRole="button" accessibilityState={{ selected: entry.id === recipientKey }} disabled={busy}
+                          onPress={() => { setError(''); setRecipientId(entry.id); setRecipientOpen(false); }} style={[styles.line, { minHeight: 44 }]}>
+                          <T style={{ flex: 1 }}>{entry.name}</T>
+                          {entry.id === recipientKey ? <Ionicons name="checkmark" size={18} color={tokens.accent} /> : null}
+                        </Pressable>
+                      ))}
+                    </>
+                  ) : null}
+                  {recipient ? <T size={13} muted>Du betaler. {recipient.name} får drikken og ser at du kjøpte den.</T> : <T size={13} muted>Velg en mottaker for å se prisen.</T>}
+                </Card>
               ) : null}
             </>
           ) : null}
@@ -339,7 +358,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
               {quote.adjustments.length > 0 && quote.adjustedSubtotal != null ? <View style={styles.line}><T size={13} muted>Varepris etter påslag og rabatter</T><T weight={700}>{money(quote.adjustedSubtotal)} {currency}</T></View> : null}
               {quote.recipientAdjustment ? <View style={styles.line}><T style={{ flex: 1 }}>Mottakerprisjustering</T><T>{quote.recipientAdjustment > 0 ? '+' : ''}{money(quote.recipientAdjustment)} {currency}</T></View> : null}
               <Divider />
-              <View style={styles.line}><T weight={800}>Total</T><T weight={800} size={18}>{money(quote.total)} {currency}</T></View>
+              <View style={styles.line}><T weight={800}>Du betaler</T><T weight={800} size={18}>{money(quote.total)} {currency}</T></View>
             </Card>
           ) : canQuote && !error ? <Loading label="Henter pris …" /> : null}
           <ErrorBox message={error} onRetry={canQuote && !busy ? () => { setError(''); setNonce((n) => n + 1); } : undefined} />
@@ -438,8 +457,8 @@ function Purchases({ exchangeId, customerId, version, currency, title = 'Kjøpsh
         <View key={tx.id}>
           {index ? <Divider /> : null}
           <Row
-            title={`${customerId ? '' : `${tx.customer_name ?? 'Ukjent deltager'} · `}${tx.beer_name ?? 'Ukjent øl'}${tx.buyer_name ? ` (fra ${tx.buyer_name})` : ''}`}
-            subtitle={`${tx.qty} × ${tx.volume_ml} ml · ${money(tx.total_price ?? tx.unit_price)} ${currency} · ${new Date(tx.created_at).toLocaleString('nb-NO', { dateStyle: 'short', timeStyle: 'short' })}`}
+            title={`${customerId ? '' : `${tx.customer_name ?? 'Ukjent deltager'} · `}${tx.beer_name ?? 'Ukjent øl'}${tx.buyer_name ? customerId === tx.buyer_customer_id && customerId !== tx.customer_id ? ` · Kjøpt til ${tx.customer_name ?? 'Ukjent deltaker'}` : ` · Kjøpt av ${tx.buyer_name}` : ''}`}
+            subtitle={`${tx.qty} × ${tx.volume_ml} ml · ${tx.buyer_customer_id && customerId === tx.customer_id && customerId !== tx.buyer_customer_id ? 'Ikke belastet' : `${money(tx.total_price ?? tx.unit_price)} ${currency}`} · ${new Date(tx.created_at).toLocaleString('nb-NO', { dateStyle: 'short', timeStyle: 'short' })}`}
             chevron={false}
           />
         </View>

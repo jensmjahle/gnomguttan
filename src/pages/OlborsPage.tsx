@@ -243,6 +243,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const [buy, setBuy] = useState<Beer | null>(null),
     [volume, setVolume] = useState(500),
     [qty, setQty] = useState(1);
+  const [buyForOthers, setBuyForOthers] = useState(false);
   const [recipientId, setRecipientId] = useState("");
   const [editing, setEditing] = useState<Partial<Beer> | null>(null),
     [history, setHistory] = useState<HistoryPoint[]>([]);
@@ -410,18 +411,20 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
     const own = data?.customers.find((c) => c.uid === user?.uid && c.id === customerId);
     if (own) setProfile((current) => current ?? own);
   }, [search, data?.customers, customerId, user?.uid]);
-  const effectiveRecipientId = buy?.allow_buy_for_others ? recipientId : "";
+  const recipients = data?.customers.filter((c) => c.id !== data.myCustomerId) ?? [];
+  const effectiveRecipientId = buy?.allow_buy_for_others && buyForOthers && recipients.some((c) => c.id === recipientId) ? recipientId : "";
+  const awaitingRecipient = buyForOthers && !effectiveRecipientId;
   useEffect(() => {
     let cancelled = false;
     setQuote(null);
-    if (!buy || !Number.isInteger(qty) || qty < 1 || qty > maxUnitsPerPurchase) { setQuoteLoading(false); return; }
+    if (!buy || awaitingRecipient || !Number.isInteger(qty) || qty < 1 || qty > maxUnitsPerPurchase) { setQuoteLoading(false); return; }
     setQuoteLoading(true);
     void appApi.post<PurchaseQuote>(`/olbors/${eventId}/quote`, { beerId: buy.id, qty, volume_ml: volume, ...(effectiveRecipientId ? { recipientId: effectiveRecipientId } : {}) })
       .then((next) => { if (!cancelled) setQuote(next); })
       .catch((e) => { if (!cancelled) setError(message(e)); })
       .finally(() => { if (!cancelled) setQuoteLoading(false); });
     return () => { cancelled = true; };
-  }, [eventId, buy, qty, volume, maxUnitsPerPurchase, data?.event.checkoutRevision, quoteNonce, effectiveRecipientId]);
+  }, [eventId, buy, qty, volume, maxUnitsPerPurchase, data?.event.checkoutRevision, quoteNonce, effectiveRecipientId, awaitingRecipient]);
   useEffect(() => {
     if (!quote) return;
     const timer = setTimeout(() => setQuoteNonce((n) => n + 1), Math.max(1, Date.parse(quote.expiresAt) - Date.now()));
@@ -517,7 +520,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
       catch (e) { setError(message(e)); return; }
     }
     if (!own.missingProfileFields || own.missingProfileFields.length) { setProfileWarning(own); return; }
-    setError(""); setRecipientId(""); setQuote(null); setBuy(beer); setRetryId(crypto.randomUUID()); setVolume(beer.volumes[0]?.volume_ml ?? 500); setQty(1);
+    setError(""); setBuyForOthers(false); setRecipientId(""); setQuote(null); setBuy(beer); setRetryId(crypto.randomUUID()); setVolume(beer.volumes[0]?.volume_ml ?? 500); setQty(1);
   };
   const detailBeer = data?.beers.find((b) => b.id === beerId),
     detailCustomer = data?.customers.find((c) => c.id === customerId);
@@ -534,7 +537,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
     (rankValue(b, field) ?? -1) - (rankValue(a, field) ?? -1) || a.name.localeCompare(b.name, "nb-NO")
   );
   const chosenRecipient = effectiveRecipientId ? data?.customers.find((c) => c.id === effectiveRecipientId) : selectedCustomer;
-  const currentQuote = quote && (effectiveRecipientId ? quote.recipientId === effectiveRecipientId : !quote.recipientId || quote.recipientId === selectedCustomer?.id) ? quote : null;
+  const currentQuote = !awaitingRecipient && quote && (effectiveRecipientId ? quote.recipientId === effectiveRecipientId : !quote.recipientId || quote.recipientId === selectedCustomer?.id) ? quote : null;
   const closedOverview = data?.event.status === "closed" && !beerId && !customerId && (tab === "market" || kiosk);
   const openKiosk = () => void action(async () => {
     const link = await appApi.get<{ path: string }>(`/olbors/${eventId}/kiosk-link`);
@@ -914,7 +917,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                                 {t.customer_name}
                               </Link>
                             )}
-                            {t.buyer_name && <small className="ol-gift-origin">Fra {t.buyer_name}</small>}
+                            {t.buyer_name && <small className="ol-gift-origin">{customerId === t.buyer_customer_id && customerId !== t.customer_id ? `Kjøpt til ${t.customer_name ?? "Ukjent deltaker"}` : `Kjøpt av ${t.buyer_name}`}</small>}
                           </td>
                           <td>
                             {kiosk ? (
@@ -930,7 +933,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                           <td>
                             {t.qty} × {t.volume_ml} ml
                           </td>
-                          <td>{money(t.total_price ?? t.unit_price)} kr</td>
+                          <td>{t.buyer_customer_id && customerId === t.customer_id && customerId !== t.buyer_customer_id ? "Ikke belastet" : `${money(t.total_price ?? t.unit_price)} kr`}</td>
                         </tr>
                       ))}
                   </tbody>
@@ -1195,14 +1198,22 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             }}
           >
             <h2>Kjøp {buy.name}</h2>
-            {buy.allow_buy_for_others && <label>
-              Kjøp til
-              <select disabled={busy} value={effectiveRecipientId} onChange={(e) => { setRecipientId(e.target.value); setQuote(null); setError(""); }}>
-                <option value="">Meg selv</option>
-                {data?.customers.filter((c) => c.id !== data.myCustomerId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>}
-            <div className="ol-checkout-person"><CustomerAvatar name={chosenRecipient?.name ?? user?.name ?? "Deg"} src={chosenRecipient?.profile_image_url} /><div><strong>{chosenRecipient?.name ?? user?.name}</strong>{effectiveRecipientId && <small>Kjøpet føres på mottakerens barregning, med ditt navn.</small>}</div></div>
+            {buy.allow_buy_for_others && recipients.length > 0 && <>
+              <div className="ol-actions ol-gift-toggle" role="group" aria-label="Hvem er kjøpet til?">
+                {[false, true].map((gift) => <button key={String(gift)} type="button" disabled={busy} aria-pressed={buyForOthers === gift} onClick={() => {
+                  if (buyForOthers === gift) return;
+                  setBuyForOthers(gift); setRecipientId(""); setQuote(null); setError(""); setRetryId(crypto.randomUUID());
+                }}>{gift ? "Kjøp til andre" : "Kjøp til meg"}</button>)}
+              </div>
+              {buyForOthers && <label>
+                Mottaker
+                <select required disabled={busy} value={effectiveRecipientId} onChange={(e) => { setRecipientId(e.target.value); setQuote(null); setError(""); setRetryId(crypto.randomUUID()); }}>
+                  <option value="">Velg mottaker</option>
+                  {recipients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>}
+            </>}
+            {!awaitingRecipient && <div className="ol-checkout-person"><CustomerAvatar name={chosenRecipient?.name ?? user?.name ?? "Deg"} src={chosenRecipient?.profile_image_url} /><div><strong>{chosenRecipient?.name ?? user?.name}</strong>{effectiveRecipientId && <small>Du betaler. Mottakeren får drikken og ser at du kjøpte den.</small>}</div></div>}
             <label>
               Volum
               <select
@@ -1238,7 +1249,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
               {currentQuote.adjustments.length > 0 && <p><span>Pris etter rabatt og påslag</span><strong>{money(currentQuote.adjustedSubtotal)} kr</strong></p>}
               {currentQuote.commissionFee !== 0 && <p><span>Kurtasje</span><strong>{money(currentQuote.commissionFee)} kr</strong></p>}
               {effectiveRecipientId && <p><span>Prisjustering for mottaker</span><strong>{(currentQuote.recipientAdjustment ?? 0) > 0 ? "+" : ""}{money(currentQuote.recipientAdjustment ?? 0)} kr</strong></p>}
-              <p className="ol-checkout-total"><span>Total</span><strong>{money(currentQuote.total)} kr</strong></p>
+              <p className="ol-checkout-total"><span>Du betaler</span><strong>{money(currentQuote.total)} kr</strong></p>
             </div>}
             <div className="ol-actions">
               <button disabled={busy || quoteLoading || !currentQuote || !buy.active}>Bekreft kjøp</button>

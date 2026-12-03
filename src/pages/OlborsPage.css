@@ -1610,3 +1610,5 @@
 @media (min-width: 1150px) {
   .olbors .ol-final-podiums, .olbors .ol-final-rankings { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+.olbors .ol-gift-toggle button[aria-pressed="false"] { background: transparent; color: var(--text-primary); border: 1px solid var(--border); }

@@ -576,12 +576,13 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       assert.deepEqual([joined.height, joined.work_relationship, joined.gender], ["181", "Student", "male"]);
       assert.equal((await request("PUT", `/${next.id}/customers/${joined.id}`, { ...completeProfile, height: "9000" })).status, 400, "validated like the profile");
     });
-    await t.test("locked drinks bypass the market and bill a quoted recipient exactly once", async () => {
+    await t.test("locked gifts bill the buyer once and count consumption for the recipient", async () => {
       const event = (await request("POST", "", { name: "Fixed price test" })).body;
       const buyer = (await request("POST", `/${event.id}/join`)).body;
       const receiver = (await request("POST", `/${event.id}/join`, {}, 2)).body;
       const other = (await request("POST", `/${event.id}/join`, {}, 3)).body;
       await request("PUT", `/${event.id}/customers/${buyer.id}`, completeProfile);
+      await request("PUT", `/${event.id}/customers/${receiver.id}`, completeProfile, 2);
       const ordinary = (await request("POST", `/${event.id}/beers`, { ...beerBody, cost_price: 1 })).body;
       const locked = await request("POST", `/${event.id}/beers`, {
         name: "Testshot", fixed_price: true, base_price: 0, min_price: 5, max_price: 150,
@@ -617,11 +618,12 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       await request("PUT", `/${event.id}/beers/${locked.body.id}`, { other_price_adjustment: 21 });
       assert.equal((await purchase({ requestId: "gift-price-changed", recipientId: receiver.id, quoteId: initialGift.id })).status, 409);
       await request("PUT", `/${event.id}/beers/${locked.body.id}`, { other_price_adjustment: 20 });
-      const gift = (await getQuote({ recipientId: receiver.id, qty: 2 })).body;
+      assert.equal((await getQuote({ recipientId: receiver.id, qty: 2 })).body.recipientAdjustment, 40);
+      const gift = (await getQuote({ recipientId: receiver.id })).body;
       assert.equal(gift.recipientId, receiver.id);
-      assert.equal(gift.recipientAdjustment, 40);
-      assert.equal(gift.total, 40);
-      const giftOrder = { requestId: "gift-bill-receiver", recipientId: receiver.id, quoteId: gift.id, qty: 2 };
+      assert.equal(gift.recipientAdjustment, 20);
+      assert.equal(gift.total, 20);
+      const giftOrder = { requestId: "gift-bill-buyer", recipientId: receiver.id, quoteId: gift.id };
       assert.equal((await purchase({ ...giftOrder, recipientId: other.id })).status, 409);
       assert.equal((await purchase(giftOrder, 2)).status, 409);
       const [first, racingDuplicate] = await Promise.all([purchase(giftOrder), purchase(giftOrder)]);
@@ -631,7 +633,7 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       assert.equal(first.body.buyer_customer_id, buyer.id);
       assert.equal(first.body.buyer_name, buyer.name);
       assert.equal(first.body.checkout_quote_id, undefined);
-      assert.equal(first.body.total_price, 40);
+      assert.equal(first.body.total_price, 20);
       assert.equal((await purchase({ ...giftOrder, recipientId: other.id })).status, 409);
       assert.equal((await purchase({ ...giftOrder, requestId: "gift-new-id-same-quote" })).status, 409);
       assert.equal((await purchase({ requestId: "fixed-price-self", quoteId: ownQuote.id })).status, 200);
@@ -642,17 +644,33 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       assert.equal(after.event.house.emergency, false);
       assert.equal(after.beers.find((b) => b.id === ordinary.id).current_price, before.event.superOffer.price);
       assert.equal(after.beers.find((b) => b.id === locked.body.id).current_price, 0);
-      assert.equal(after.beers.find((b) => b.id === locked.body.id).volumes[0].stock, 7);
-      assert.equal(after.customers.find((c) => c.id === receiver.id).spend, 40);
-      assert.equal(after.customers.find((c) => c.id === buyer.id).spend, 0);
+      assert.equal(after.beers.find((b) => b.id === locked.body.id).volumes[0].stock, 8);
+      const senderStats = after.customers.find((c) => c.id === buyer.id);
+      const receiverStats = after.customers.find((c) => c.id === receiver.id);
+      assert.equal(senderStats.spend, 20);
+      assert.equal(receiverStats.spend, 0);
+      assert.equal(senderStats.liters, .04); // Only the free shot bought for self
+      assert.equal(receiverStats.liters, .04); // Only the gift
+      for (const stats of [senderStats, receiverStats]) {
+        assert.equal(stats.drinks, 1);
+        assert.ok(Math.abs(stats.alcoholUnits - 40 * .4 * .789 / 12) < 1e-10);
+        assert.ok(stats.bacDetails.available && stats.bac > 0);
+      }
       assert.equal(after.customers.find((c) => c.id === other.id).alcoholUnits, 0);
-      assert.ok(Math.abs(after.customers.find((c) => c.id === receiver.id).alcoholUnits - 2 * 40 * .4 * .789 / 12) < 1e-10);
-      assert.deepEqual(after.beerPopularity, [{ id: locked.body.id, name: "Testshot", quantity: 3, liters: .12 }]);
-      const history = (await request("GET", `/${event.id}/transactions?customerId=${receiver.id}`)).body;
-      assert.equal(history.total, 1);
-      assert.equal(history.items[0].buyer_name, buyer.name);
-      assert.equal(history.items[0].customer_name, receiver.name);
-      assert.equal((await request("GET", `/${event.id}/beers/${locked.body.id}/stats`)).body.recentTrades.find((row) => row.id === first.body.id).buyer_name, buyer.name);
+      assert.deepEqual(after.beerPopularity, [{ id: locked.body.id, name: "Testshot", quantity: 2, liters: .08 }]);
+      const history = (id) => request("GET", `/${event.id}/transactions?customerId=${id}`).then((r) => r.body);
+      const received = await history(receiver.id);
+      assert.equal(received.total, 1);
+      assert.equal(received.items[0].buyer_name, buyer.name);
+      assert.equal(received.items[0].customer_name, receiver.name);
+      const paid = await history(buyer.id);
+      assert.equal(paid.total, 2);
+      assert.equal(paid.items.find((row) => row.id === first.body.id).total_price, 20);
+      const beerStats = (await request("GET", `/${event.id}/beers/${locked.body.id}/stats`)).body;
+      assert.equal(beerStats.recentTrades.find((row) => row.id === first.body.id).buyer_name, buyer.name);
+      assert.equal(beerStats.revenue, 20);
+      assert.equal(beerStats.topCustomers.find((c) => c.id === buyer.id).spend, 20);
+      assert.equal(beerStats.topCustomers.some((c) => c.id === receiver.id), false);
 
       // Reopening a regular checkout in the same time window is not a reroll.
       const regularOrder = { beerId: ordinary.id, volume_ml: 500 };

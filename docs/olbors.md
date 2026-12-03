@@ -30,9 +30,9 @@ The old Vue/PostgreSQL service is not needed for normal operation.
   Admins can set a drink to a fixed base price (kr/L). It still respects stock
   and the order quantity limit, but changes neither market prices nor checkout
   surcharge/discount rules. The optional “buy for someone else” setting accepts
-  a separate price adjustment per serving. The recipient is charged in the
-  exchange ledger, with the buyer identified on the receipt. The confirmation
-  shows that charge explicitly. A new quote is needed if the recipient, serving
+  a separate price adjustment per serving. The buyer is charged; the recipient
+  gets the drink volume, alcohol units and estimated BAC, and sees who bought it.
+  Both participants can find the gift in their history. A new quote is needed if the recipient, serving
   quantity or price configuration changes; reopening checkout does not reroll
   a random adjustment within the configured interval.
   Idempotency keys prevent duplicate purchases. The receipt's `unit_price` field

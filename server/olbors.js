@@ -3,7 +3,7 @@ import { BSON } from "mongodb";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { recalculate, commission, pricingSettings, houseMetrics, marketHouseMetrics, referenceCost, quoteNeedsProtection, emergencyPrices, protectionActive } from "./olbors-pricing.js";
-import { beerAnalytics, beerPopularity, customerAnalytics, exchangeSummary } from "./olbors-analytics.js";
+import { beerAnalytics, beerPopularity, customerAnalytics, exchangeSummary, payerId } from "./olbors-analytics.js";
 import { marketSettings, marketClockDue, advanceMarketClock, startMarketEvent, endMarketEvent, normalPrices, applyMarketPrices, logPrices } from "./olbors-market.js";
 import { checkoutSettings, missingProfileFields, checkoutQuote, checkoutHash } from "./olbors-checkout.js";
 import { offerSettings, offerClockDue, advanceOfferClock, startSuperOffer, endSuperOffer } from "./olbors-offers.js";
@@ -65,7 +65,7 @@ function purchaseRecipient(d, buyer, beer, id) {
 }
 const receiptRecipientMatches = (receipt, id) => id != null && [receipt.customer_id, receipt.original_customer_id].includes(id);
 function publicReceipt(receipt) {
-  const { checkout_quote_id, ...rest } = receipt;
+  const { checkout_quote_id, original_buyer_customer_id, ...rest } = receipt;
   return rest;
 }
 const beerCheckoutHash = (beer) => checkoutHash([
@@ -407,7 +407,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
     const rows = d.transactions
       .filter(
         (t) =>
-          (!req.query.customerId || t.customer_id === req.query.customerId) &&
+          (!req.query.customerId || [t.customer_id, payerId(t)].includes(req.query.customerId)) &&
           (!req.query.beerId || t.event_beer_id === req.query.beerId),
       )
       .reverse();
@@ -601,11 +601,16 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         if (other) {
           if (req.body.merge !== true)
             fail(409, "Brukeren er allerede koblet til en kunde.");
-          for (const tx of d.transactions)
+          for (const tx of d.transactions) {
             if (tx.customer_id === other.id) {
               tx.original_customer_id ??= other.id;
               tx.customer_id = c.id;
             }
+            if (tx.buyer_customer_id === other.id) {
+              tx.original_buyer_customer_id ??= other.id;
+              tx.buyer_customer_id = c.id;
+            }
+          }
           other.uid = null;
           other.merged_into = c.id;
         }
@@ -761,7 +766,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
             ? !receiptRecipientMatches(duplicate, req.body.recipientId)
             : false) ||
           (req.body.customerId != null && (duplicate.buyer_customer_id
-            ? duplicate.buyer_customer_id !== req.body.customerId
+            ? ![duplicate.buyer_customer_id, duplicate.original_buyer_customer_id].includes(req.body.customerId)
             : !receiptRecipientMatches(duplicate, req.body.customerId)))
         )
           fail(
@@ -792,7 +797,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         fail(409, "Prisen har endret seg. Kontroller ny pris og prøv igjen.");
       const recipient = purchaseRecipient(d, c, b, req.body.recipientId);
       const isGift = recipient.id !== c.id;
-      // Third-party billing is accepted only against a quote explicitly bound
+      // A gift is accepted only against a quote explicitly bound
       // to the actor, recipient, and exact product/price configuration.
       if ((isGift && !req.body.quoteId) || (req.body.quoteId && (
         !quote || quote.expiresAt.getTime() <= Date.now() || quote.beerId !== b.id ||
