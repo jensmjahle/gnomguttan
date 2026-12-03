@@ -9,6 +9,7 @@ export const DEFAULT_CHECKOUT = Object.freeze({
   leaderDiscountPercent: 2, lowBacThreshold: 0.2, lowBacSurchargePercent: 2,
   volumeThreshold: 2, volumeDiscountPercent: 3, lowVolumeThreshold: 0.5, lowVolumeSurchargePercent: 2,
   varietyThreshold: 3, varietyDiscountPercent: 3, lowVarietyThreshold: 1, lowVarietySurchargePercent: 2,
+  friendGiftThreshold: 5, friendDiscountPercent: 0,
   randomEnabled: false, randomChancePercent: 20, randomIntervalMinutes: 30,
   randomRules: [
     { id: "sweet", name: "Søtnosrabatt", percent: -10 },
@@ -21,6 +22,7 @@ const ranges = { fixedFee: [0, 10000], graceMinutes: [0, 1440], minimumPurchases
   leaderDiscountPercent: [0, 90], lowBacThreshold: [0, 10], lowBacSurchargePercent: [0, 100],
   volumeThreshold: [0, 1000], volumeDiscountPercent: [0, 90], lowVolumeThreshold: [0, 1000], lowVolumeSurchargePercent: [0, 100],
   varietyThreshold: [1, 1000], varietyDiscountPercent: [0, 90], lowVarietyThreshold: [0, 1000], lowVarietySurchargePercent: [0, 100],
+  friendGiftThreshold: [1, 1000], friendDiscountPercent: [0, 90],
   randomChancePercent: [0, 100], randomIntervalMinutes: [1, 1440] };
 export function checkoutSettings(input = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new RangeError("Ugyldige kjøpsregler.");
@@ -29,7 +31,7 @@ export function checkoutSettings(input = {}) {
   if (!["fixed", "profile"].includes(config.commissionMode)) throw new RangeError("Ugyldig kurtasjevalg.");
   for (const key of ["adjustmentsEnabled", "randomEnabled"]) if (typeof config[key] !== "boolean") throw new RangeError("Ugyldig bryter.");
   for (const [key, [min, max]] of Object.entries(ranges)) if (typeof config[key] !== "number" || !Number.isFinite(config[key]) || config[key] < min || config[key] > max) throw new RangeError(`Ugyldig ${key}.`);
-  if (!Number.isInteger(config.minimumPurchases) || !Number.isInteger(config.varietyThreshold) || !Number.isInteger(config.lowVarietyThreshold)) throw new RangeError("Antall må være heltall.");
+  if (!Number.isInteger(config.minimumPurchases) || !Number.isInteger(config.varietyThreshold) || !Number.isInteger(config.lowVarietyThreshold) || !Number.isInteger(config.friendGiftThreshold)) throw new RangeError("Antall må være heltall.");
   if (!Array.isArray(config.commissionRules) || config.commissionRules.length > 50 || !Array.isArray(config.randomRules) || config.randomRules.length > 50) throw new RangeError("Maks 50 regler per type.");
   for (const rule of config.commissionRules) {
     if (!PROFILE_RULE_FIELDS.includes(rule.field) || !["eq", "gt", "gte", "lt", "lte"].includes(rule.operator) || typeof rule.value !== "string" || rule.value.length > 100 || typeof rule.amount !== "number" || !Number.isFinite(rule.amount) || rule.amount < 0 || rule.amount > 10000) throw new RangeError("Ugyldig kurtasjeregel.");
@@ -60,6 +62,24 @@ export const checkoutHash = (config) => createHash("sha256").update(JSON.stringi
 function recipientPrice(beer, qty, totalBeforeAdjustment, isGift) {
   if (!isGift) return 0;
   return cents(Math.max(0, totalBeforeAdjustment + (beer.other_price_adjustment ?? 0) * qty) - totalBeforeAdjustment);
+}
+function giftedServings(exchange, buyerId) {
+  const merges = new Map(exchange.customers.filter((customer) => customer.merged_into)
+    .map((customer) => [customer.id, customer.merged_into]));
+  const canonical = (id) => {
+    const visited = new Set();
+    while (merges.has(id) && !visited.has(id)) {
+      visited.add(id);
+      id = merges.get(id);
+    }
+    return id;
+  };
+  const buyer = canonical(buyerId);
+  return exchange.transactions.reduce((sum, tx) => {
+    if (!tx.buyer_customer_id || !tx.customer_id || canonical(tx.buyer_customer_id) !== buyer ||
+        canonical(tx.customer_id) === buyer) return sum;
+    return sum + Number(tx.qty);
+  }, 0);
 }
 export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), { isGift = false } = {}) {
   if (beer.fixed_price) {
@@ -93,6 +113,8 @@ export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), 
     const variety = new Set(d.transactions.filter((tx) => tx.customer_id === customer.id).map((tx) => tx.event_beer_id)).size;
     if (variety >= config.varietyThreshold) add("Smakseventyrerrabatt", -config.varietyDiscountPercent);
     else if (variety <= config.lowVarietyThreshold) add("Lite variasjon-påslag", config.lowVarietySurchargePercent);
+    if (config.friendDiscountPercent && giftedServings(d, customer.id) >= config.friendGiftThreshold)
+      add("Kompis-rabatt", -config.friendDiscountPercent);
   }
   if (eligible && config.randomEnabled && config.randomRules.length) {
     // Stable per participant/time window: reopening the dialog cannot reroll a perk.

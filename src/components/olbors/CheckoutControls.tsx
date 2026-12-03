@@ -7,6 +7,7 @@ export type CheckoutSettings = {
   adjustmentsEnabled: boolean; graceMinutes: number; minimumPurchases: number;
   leaderDiscountPercent: number; lowBacThreshold: number; lowBacSurchargePercent: number;
   volumeThreshold: number; volumeDiscountPercent: number; lowVolumeThreshold: number; lowVolumeSurchargePercent: number;
+  friendGiftThreshold: number; friendDiscountPercent: number;
   varietyThreshold: number; varietyDiscountPercent: number; lowVarietyThreshold: number; lowVarietySurchargePercent: number;
   randomEnabled: boolean; randomChancePercent: number; randomIntervalMinutes: number; randomRules: RandomRule[];
 };
@@ -15,7 +16,7 @@ export type SuperOffer = { id: string; beerId: string; price: number; remainingP
 export type PurchaseQuote = { id: string; recipientId?: string | null; recipientAdjustment?: number; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; adjustmentPercent: number; adjustedSubtotal: number; total: number; superOfferApplied: boolean };
 const profileFields = [["work_relationship", "Arbeidsforhold"], ["marital_status", "Sivilstatus"], ["height", "Høyde (cm)"], ["weight", "Vekt (kg)"], ["shoe_size", "Skostørrelse"], ["gender", "Kjønn"], ["experience_level", "Erfaring"]];
 export function CheckoutControls({ settings, busy, onSave }: { settings: CheckoutSettings; busy: boolean; onSave: (next: CheckoutSettings) => Promise<void> }) {
-  const [config, setConfig] = useState(settings);
+  const [config, setConfig] = useState(() => ({ ...settings, friendGiftThreshold: settings.friendGiftThreshold ?? 5, friendDiscountPercent: settings.friendDiscountPercent ?? 0 }));
   const numeric = (key: keyof CheckoutSettings, label: string, min: number, max: number, step = "any") => <label>{label}<input type="number" min={min} max={max} step={step} required disabled={busy} value={Number(config[key])} onChange={(e) => setConfig({ ...config, [key]: Number(e.target.value) })} /></label>;
   return <form id="ol-admin-checkout" className="ol-card ol-checkout-controls" onSubmit={(e) => { e.preventDefault(); void onSave(config).catch(() => {}); }}>
     <h2>Kurtasje, rabatter og påslag</h2>
@@ -41,7 +42,7 @@ export function CheckoutControls({ settings, busy, onSave }: { settings: Checkou
     </div>
     <div className="ol-admin-box">
       <h3>Deltakerrabatter og påslag</h3>
-      <label className="ol-protection-toggle"><input type="checkbox" checked={config.adjustmentsEnabled} disabled={busy} onChange={(e) => setConfig({ ...config, adjustmentsEnabled: e.target.checked })} />Aktiver regler for promille, volum og variasjon</label>
+      <label className="ol-protection-toggle"><input type="checkbox" checked={config.adjustmentsEnabled} disabled={busy} onChange={(e) => setConfig({ ...config, adjustmentsEnabled: e.target.checked })} />Aktiver deltakerrabatter og påslag</label>
       <p>Vises først i kjøpsvinduet, under kurtasjen. Positive prosentverdier er påslag; rabattene trekkes fra ølprisen.</p>
       <div className="ol-pricing-fields">
         {numeric("leaderDiscountPercent", "Rabatt for promilleleder (%)", 0, 90)}
@@ -50,6 +51,12 @@ export function CheckoutControls({ settings, busy, onSave }: { settings: Checkou
         {numeric("lowVolumeThreshold", "Lite kjøpt: under (L)", 0, 1000)}{numeric("lowVolumeSurchargePercent", "Påslag ved lite kjøpt (%)", 0, 100)}
         {numeric("varietyThreshold", "Variasjonsrabatt: minst ulike øl", 1, 1000, "1")}{numeric("varietyDiscountPercent", "Variasjonsrabatt (%)", 0, 90)}
         {numeric("lowVarietyThreshold", "Lite variasjon: maks ulike øl", 0, 1000, "1")}{numeric("lowVarietySurchargePercent", "Påslag ved lite variasjon (%)", 0, 100)}
+      </div>
+      <h4>Kompis-rabatt</h4>
+      <p>Gjelder senere kjøp til børspris når kjøperen allerede har kjøpt nok serveringer til andre. Fastpris-kjøp kan telle mot grensen, men får ikke selv rabatt. Sett prosenten til 0 for å slå av rabatten.</p>
+      <div className="ol-pricing-fields">
+        {numeric("friendGiftThreshold", "Minst antall serveringer kjøpt til andre", 1, 1000, "1")}
+        {numeric("friendDiscountPercent", "Kompis-rabatt (%)", 0, 90)}
       </div>
     </div>
     <div className="ol-admin-box">

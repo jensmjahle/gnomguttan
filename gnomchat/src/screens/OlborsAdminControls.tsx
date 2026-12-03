@@ -60,6 +60,10 @@ const prices: NumberSpec[] = [
   ['lossLimit', 'Tapsgrense for huset (kr)', 0, 1000000],
   ['recoveryMarkupPercent', 'Påslag ved tapsvern (%)', 0, 100],
 ];
+const friendFields: NumberSpec[] = [
+  ['friendGiftThreshold', 'Minst antall serveringer kjøpt til andre', 1, 1000, true],
+  ['friendDiscountPercent', 'Kompis-rabatt (%)', 0, 90],
+];
 const checkoutFields: NumberSpec[] = [
   ['fixedFee', 'Fast beløp / grunnbeløp (kr)', 0, 10000],
   ['graceMinutes', 'Ventetid etter første kjøp (minutter)', 0, 1440],
@@ -138,7 +142,12 @@ function Rules({ draft, set, busy }: { draft: Configuration; set: Setter; busy: 
       <Button title="Legg til profilregel" variant="secondary" small disabled={busy || profile.length >= 50}
         onPress={() => set('commissionRules', [...profile, { field: 'work_relationship', operator: 'eq', value: 'Student', amount: 1 }])} />
     </> : null}
-    <ToggleRow title="Deltakerrabatter og påslag" subtitle="Baseres på promilleestimat, kjøpt volum og variasjon." value={Boolean(draft.adjustmentsEnabled)} onChange={v => set('adjustmentsEnabled', v)} disabled={busy} />
+    <ToggleRow title="Deltakerrabatter og påslag" subtitle="Gjelder også Kompis-rabatt." value={Boolean(draft.adjustmentsEnabled)} onChange={v => set('adjustmentsEnabled', v)} disabled={busy} />
+    <View style={styles.rule}>
+      <T weight={700}>Kompis-rabatt</T>
+      <T size={12} muted>Rabatt på senere kjøp til børspris etter nok serveringer kjøpt til andre. Sett rabatten til 0 % for å slå den av.</T>
+      <NumericFields fields={friendFields} draft={draft} set={set} busy={busy} />
+    </View>
     <ToggleRow title="Tilfeldige rabatter og påslag" subtitle="Ny åpning av kjøpsvinduet gir ikke ny trekning i samme periode." value={Boolean(draft.randomEnabled)} onChange={v => set('randomEnabled', v)} disabled={busy} />
     {random.map(row => <View style={styles.rule} key={row.id}>
       <Field label="Navn" value={row.name} maxLength={100} onChangeText={name => replaceRandom(row.id, { name })} editable={!busy} />
@@ -157,7 +166,7 @@ function normalizeRules(draft: Configuration) {
     if (!r.name.trim()) throw new Error('Skriv inn navnet på tilfeldig regel ' + (i + 1) + '.');
     return { ...r, name: r.name.trim(), percent: parseNumber(r.percent, ['percent', 'Effekt i tilfeldig regel ' + (i + 1), -90, 100]) };
   });
-  return { commissionRules, randomRules };
+  return { commissionRules, randomRules, ...numbers(draft, friendFields) };
 }
 
 type Confirmation = { title: string; text: string; action: () => Promise<unknown>; success?: string; onSuccess?: () => void };
@@ -243,7 +252,7 @@ export function OlborsAdminControls({ exchangeId, event, beers, customers, onRef
         </View> : null}</>} /> : null}
 
     {section === 'checkout' && event.checkoutSettings ? <ConfigForm key={'checkout:' + JSON.stringify(event.checkoutSettings)}
-      title="Kurtasje, rabatter og påslag" value={event.checkoutSettings} fields={checkoutFields} busy={busy} run={run} save={checkoutSettings => put({ checkoutSettings })}
+      title="Kurtasje, rabatter og påslag" value={{ friendGiftThreshold: 5, friendDiscountPercent: 0, ...event.checkoutSettings }} fields={checkoutFields} busy={busy} run={run} save={checkoutSettings => put({ checkoutSettings })}
       configure={(draft, set) => <Rules draft={draft} set={set} busy={busy} />} normalize={normalizeRules} /> : null}
 
     {section === 'market' && event.marketSettings ? <ConfigForm key={'market:' + JSON.stringify(event.marketSettings)}

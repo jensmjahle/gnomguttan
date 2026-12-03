@@ -790,6 +790,52 @@ test("checkout fee rules, percent adjustments, grace period and random draw stab
   assert.throws(() => checkoutSettings({ commissionRules: [{ field: "uid", operator: "eq", value: "1", amount: 2 }] }));
 });
 
+test("Kompis-rabatt is earned by completed gift servings to other participants", () => {
+  const now = Date.parse("2026-10-08T12:00:00Z");
+  const customer = { id: "buyer", uid: 1 };
+  const regular = { id: "regular", base_price: 100, current_price: 100 };
+  const fixed = { ...regular, id: "fixed", fixed_price: true };
+  const tx = (recipient, buyer, qty) => ({
+    event_beer_id: fixed.id, customer_id: recipient, buyer_customer_id: buyer,
+    qty, volume_ml: 40, abv: 40, total_price: 0, created_at: "2026-10-08T11:00:00Z",
+  });
+  const d = {
+    customers: [customer, { id: "buyer-alias", merged_into: customer.id },
+      { id: "buyer-old-alias", merged_into: "buyer-alias" }, { id: "recipient" }],
+    beers: [regular, fixed],
+    transactions: [
+      tx("recipient", customer.id, 2), tx("recipient", "buyer-old-alias", 2),
+      tx(customer.id, customer.id, 10), tx("buyer-alias", "buyer-old-alias", 10),
+      tx(customer.id, null, 10), tx(customer.id, "recipient", 10),
+    ],
+    checkoutSettings: { adjustmentsEnabled: true, friendGiftThreshold: 5, friendDiscountPercent: 10,
+      leaderDiscountPercent: 0, lowBacSurchargePercent: 0, volumeDiscountPercent: 0,
+      lowVolumeSurchargePercent: 0, varietyDiscountPercent: 0, lowVarietySurchargePercent: 0 },
+  };
+  const get = (beer = regular, options) => checkoutQuote(d, customer, beer, 1, 500, now, options);
+  assert.deepEqual(get().adjustments, []);
+  assert.deepEqual(get(regular, { isGift: true }).adjustments, [], "an uncompleted quote does not count");
+  d.transactions.push(tx("recipient", customer.id, 1));
+  assert.deepEqual(get().adjustments, [{ name: "Kompis-rabatt", percent: -10 }]);
+  assert.equal(get().total, 45);
+  assert.deepEqual(get(fixed).adjustments, []);
+  assert.equal(get(fixed).total, 50);
+  d.checkoutSettings.friendDiscountPercent = 0;
+  assert.deepEqual(get().adjustments, []);
+  d.checkoutSettings.friendDiscountPercent = 10;
+  d.checkoutSettings.adjustmentsEnabled = false;
+  assert.deepEqual(get().adjustments, []);
+  d.checkoutSettings.adjustmentsEnabled = true;
+  d.checkoutSettings.graceMinutes = 61;
+  assert.deepEqual(get().adjustments, []);
+  assert.equal(checkoutSettings().friendGiftThreshold, 5);
+  assert.equal(checkoutSettings().friendDiscountPercent, 0);
+  for (const value of [0, 1.5, 1001, Infinity, "5"])
+    assert.throws(() => checkoutSettings({ friendGiftThreshold: value }));
+  for (const value of [-1, 91, "10"])
+    assert.throws(() => checkoutSettings({ friendDiscountPercent: value }));
+});
+
 test("superoffers restore the latest underlying price and enforce excluded beers", () => {
   const d = { status: "live", beers: ["a", "b"].map((id) => ({ id, active: true, current_price: 100, min_price: 10, max_price: 200, volumes: [{ volume_ml: 500 }] })), transactions: [], priceUpdates: [], offerSettings: { enabled: true, mode: "percent", discountPercent: 70, excludedBeerIds: ["a"] }, offerState: { nextAt: 0 } };
   assert.equal(advanceOfferClock(d, 1000, () => 0), true);

@@ -32,7 +32,12 @@ The old Vue/PostgreSQL service is not needed for normal operation.
   surcharge/discount rules. The optional “buy for someone else” setting accepts
   a separate price adjustment per serving. The buyer is charged; the recipient
   gets the drink volume, alcohol units and estimated BAC, and sees who bought it.
-  Both participants can find the gift in their history. A new quote is needed if the recipient, serving
+  Both participants can find the gift in their history. Kompis-rabatt is an optional
+  participant adjustment (0% turns it off). After the buyer has given the
+  configured number of servings to other participants in that exchange, their
+  later purchases at market price receive the configured percentage discount.
+  Gifts at fixed price count toward the threshold, but fixed-price orders stay exempt.
+  A new quote is needed if the recipient, serving
   quantity or price configuration changes; reopening checkout does not reroll
   a random adjustment within the configured interval.
   Idempotency keys prevent duplicate purchases. The receipt's `unit_price` field
