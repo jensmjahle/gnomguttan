@@ -35,7 +35,7 @@ function PopularityChart({ items }: { items: Popularity[] }) {
     {!total ? <p className="ol-tv-muted">Ingen omsetning ennå.</p> : <div className="ol-tv-chart">
       <div className="ol-tv-donut" aria-hidden="true" style={{ background: `conic-gradient(${slices.join(",")})` }}><span><strong>{amount(total)}</strong>kr</span></div>
       <ul aria-label="Omsetning per øl i kroner">{top.map((row, i) => <li key={row.id}>
-        <span className="ol-tv-color-dot" style={{ background: COLORS[i] }} aria-hidden="true" /><span>{row.name}</span><strong>{amount(row.revenue)} kr</strong>
+        <span className="ol-tv-color-dot" style={{ background: COLORS[i] }} aria-hidden="true" /><span className="ol-tv-chart-name" title={row.name}>{row.name}</span><strong>{amount(row.revenue)} kr</strong>
       </li>)}</ul>
     </div>}
   </section>;

@@ -79,7 +79,8 @@
 .ol-tv .ol-tv-donut > span { border-radius: 50%; width: 65%; height: 65%; background: var(--bg-card); display: flex; align-items: center; justify-content: center; flex-direction: column; font-size: clamp(.6rem, .92vw, 1.1rem); }
 .ol-tv .ol-tv-donut strong { font-size: 1.7em; }
 .ol-tv .ol-tv-chart li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 4px 0; font-size: clamp(.8rem, .98vw, 1.15rem); }
-.ol-tv .ol-tv-chart li > span:nth-child(2) { overflow-wrap: anywhere; }
+.ol-tv .ol-tv-chart-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ol-tv .ol-tv-chart li > strong { white-space: nowrap; }
 .ol-tv .ol-tv-color-dot { border-radius: 50%; width: .9em; height: .9em; }
 @media (min-width: 560px) {
   .ol-tv .ol-tv-secondary { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
@@ -113,4 +114,29 @@
 @media (prefers-reduced-motion: reduce) {
   .ol-tv .ol-tv-pulse, .ol-tv .ol-tv-confetti { display: none; }
   .ol-tv .ol-tv-notice { animation: none; }
+}
+
+/* 720p TVs still show both shelves, all podiums and the full turnover legend. */
+@media (min-width: 1050px) and (max-height: 820px) {
+  .olbors.ol-tv:not(.ol-kiosk) { --tv-pad: 10px; --tv-gap: 8px; }
+  .olbors.ol-tv .ol-tv-header h1 { margin: 0; font-size: clamp(1.55rem, 3.8vh, 1.95rem); }
+  .ol-tv .ol-tv-panel { padding: 8px; }
+  .ol-tv .ol-tv-panel h2 { margin-bottom: 5px; font-size: 1rem; }
+  .ol-tv .ol-tv-beer { min-height: 0; padding: 6px; gap: 3px; grid-template-rows: 2em 1.15em auto 1.65em; }
+  .ol-tv .ol-tv-beer img { width: 1.8em; height: 1.8em; }
+  .ol-tv .ol-tv-beer h3 { line-height: 1; }
+  .ol-tv .ol-tv-price { font-size: 1.24rem; }
+  .ol-tv .ol-tv-chart { grid-template-columns: minmax(54px, .65fr) minmax(0, 1.35fr); gap: 8px; }
+  .ol-tv .ol-tv-donut { width: min(100%, 135px); }
+  .ol-tv .ol-tv-chart li { line-height: 1.15; padding-block: 3px; }
+  .ol-tv .ol-tv-moves li { font-size: .8rem; line-height: 1.25; margin-block: 2px; }
+  .ol-tv .ol-tv-moves-grid h3 { font-size: .8rem; }
+  .ol-tv .ol-tv-rankings .ol-podium { padding-block: 7px; }
+  .ol-tv .ol-tv-rankings .ol-podium h2 { font-size: .94rem; margin-bottom: 4px; }
+  .ol-tv .ol-tv-rankings .ol-podium .ol-podium-place { gap: 2px; }
+  .ol-tv .ol-tv-rankings .ol-podium-avatar { width: 25px; height: 25px; }
+  .ol-tv .ol-tv-rankings .ol-podium-name { font-size: .68rem; }
+  .ol-tv .ol-tv-rankings .ol-podium-place-1 .ol-podium-step { height: 25px; }
+  .ol-tv .ol-tv-rankings .ol-podium-place-2 .ol-podium-step { height: 19px; }
+  .ol-tv .ol-tv-rankings .ol-podium-place-3 .ol-podium-step { height: 14px; }
 }
