@@ -32,7 +32,7 @@ type Promotion = { id: string; percent: number; endsAt: string | null; remaining
 type Volume = { volume_ml: number; stock?: number | null };
 type Beer = {
   id: string; name: string; brewery: string; style: string; description: string; image_url: string; abv: number; ibu: number;
-  position: number; active: boolean; base_price: number; min_price: number; max_price: number; current_price: number; normal_price?: number;
+  position: number; active: boolean; archived_at?: string; base_price: number; min_price: number; max_price: number; current_price: number; normal_price?: number;
   volumes: Volume[]; last_hours_change?: number;
   fixed_price?: boolean; allow_buy_for_others?: boolean; other_price_adjustment?: number; promotion?: Promotion | null;
 };
@@ -432,8 +432,11 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleting = useRef(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
   const save = async () => {
+    if (busy || deleting.current) return;
     setBusy(true); setError('');
     try {
       const volumes = form.volumes.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
@@ -452,8 +455,31 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
       onClose();
     } catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
   };
+  const remove = async () => {
+    if (!beer || busy || deleting.current) return;
+    deleting.current = true;
+    setBusy(true); setError('');
+    try {
+      await appApi.delete(`/olbors/${exchangeId}/beers/${beer.id}`);
+      onClose();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      deleting.current = false;
+      setBusy(false);
+    }
+  };
+  if (beer && confirmDelete) return (
+    <Sheet visible title="Slett øl?" onClose={() => { if (!deleting.current) setConfirmDelete(false); }}>
+      <T weight={700}>{beer.name}</T>
+      <T>Ølet fjernes fra markedet og kan ikke kjøpes lenger. Tidligere kjøp og prishistorikk beholdes.</T>
+      <ErrorBox message={error} />
+      <Button title="Slett øl" icon="trash-outline" variant="danger" busy={busy} onPress={() => void remove()} />
+      <Button title="Avbryt" disabled={busy} variant="secondary" onPress={() => { setConfirmDelete(false); setError(''); }} />
+    </Sheet>
+  );
   return (
-    <Sheet visible onClose={onClose} title={beer ? `Rediger ${beer.name}` : 'Nytt øl'}>
+    <Sheet visible onClose={() => { if (!busy) onClose(); }} title={beer ? `Rediger ${beer.name}` : 'Nytt øl'}>
       <Field label="Navn" value={form.name} onChangeText={(name) => set({ name })} />
       <Field label="Bryggeri" value={form.brewery} onChangeText={(brewery) => set({ brewery })} />
       <Field label="Stil" value={form.style} onChangeText={(style) => set({ style })} />
@@ -478,6 +504,8 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
       <ToggleRow title="Aktiv" subtitle="Kan kjøpes" value={form.active} onChange={(active) => set({ active })} />
       <ErrorBox message={error} />
       <Button title="Lagre" busy={busy} disabled={!form.name.trim()} onPress={() => void save()} />
+      {beer ? <Button title="Slett øl" icon="trash-outline" variant="danger" disabled={busy}
+        onPress={() => { setError(''); setConfirmDelete(true); }} /> : null}
     </Sheet>
   );
 }
@@ -675,7 +703,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
   }, [data?.customers, ranking]);
   const mine = data?.customers.find((customer) => customer.id === data.myCustomerId);
   const selectedMember = data?.customers.find((customer) => customer.id === memberId);
-  const beers = [...(data?.beers ?? [])].sort((a, b) => a.position - b.position);
+  const beers = (data?.beers ?? []).filter((beer) => !beer.archived_at).sort((a, b) => a.position - b.position);
   const members = [...(data?.customers ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'nb-NO')).filter(({ name }) => name.toLocaleLowerCase('nb-NO').includes(memberSearch.trim().toLocaleLowerCase('nb-NO')));
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -708,7 +736,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
         <>
           {!live ? <T muted>{data.event.status === 'draft' ? 'Børsen er ikke åpnet ennå.' : 'Børsen er stengt.'}</T> : null}
           <View style={styles.line}><T weight={800} size={22}>Marked</T><T size={12} muted>{beers.filter(({ active }) => active).length} varer</T></View>
-          {data.summary && <EventResults summary={data.summary} currency={data.event.currency} onBeer={(id) => setBuying(beers.find((beer) => beer.id === id) ?? null)} onHistory={() => goTo('history')} />}
+          {data.summary && <EventResults summary={data.summary} currency={data.event.currency} onBeer={(id) => setBuying(data.beers.find((beer) => beer.id === id) ?? null)} onHistory={() => goTo('history')} />}
           {data.event.marketEvent ? (
             <Card>
               <T weight={800}>{data.event.marketEvent.type === 'crash' ? 'Børscrash · −' : 'Prisboom · +'}{data.event.marketEvent.percent} %</T>
@@ -802,7 +830,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
           <Section title="Øl" action={<Button small icon="add" title="Nytt øl" onPress={() => setEditing('new')} />}>
             {beers.map((beer, index) => <View key={beer.id}>{index ? <Divider /> : null}<Row title={beer.name} subtitle={`${money(beer.current_price)} kr · ${beer.active ? 'aktiv' : 'skjult'}`} onPress={() => setEditing(beer)} /></View>)}
           </Section>
-          <OlborsAdminControls exchangeId={exchangeId} event={data.event} beers={data.beers} customers={data.customers} onRefresh={() => { void snapshot.refetch(); }} onDeleted={onDeleted} />
+          <OlborsAdminControls exchangeId={exchangeId} event={data.event} beers={beers} customers={data.customers} onRefresh={() => { void snapshot.refetch(); }} onDeleted={onDeleted} />
           <Card>
             <Button variant="secondary" icon="tv-outline" title="Åpne kiosk" onPress={() => void act(async () => {
               const { path } = await appApi.get<{ path: string }>(`/olbors/${exchangeId}/kiosk-link`);
@@ -828,7 +856,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
           <Purchases key={selectedMember.id} exchangeId={exchangeId} version={data.event.version} customerId={selectedMember.id} currency={data.event.currency} title="Kjøp" />
         </Sheet>
       ) : null}
-      {editing ? <BeerEditor exchangeId={exchangeId} beer={editing === 'new' ? null : editing} onClose={() => { setEditing(null); void snapshot.refetch(); }} /> : null}
+      {editing && data.isAdmin ? <BeerEditor key={editing === 'new' ? 'new' : editing.id} exchangeId={exchangeId} beer={editing === 'new' ? null : editing} onClose={() => { setEditing(null); void snapshot.refetch(); }} /> : null}
     </Screen>
   );
 }

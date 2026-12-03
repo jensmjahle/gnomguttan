@@ -37,6 +37,9 @@ The old Vue/PostgreSQL service is not needed for normal operation.
   configured number of servings to other participants in that exchange, their
   later purchases at market price receive the configured percentage discount.
   Gifts at fixed price count toward the threshold, but fixed-price orders stay exempt.
+  Admins can delete a drink from the market in the web or native beer editor.
+  Deletion archives it, ends its active promotions, and prevents new quotes or
+  purchases. Historical drink names, receipts and price charts remain available.
   Admins can start a live percentage discount on a single active market-price
   beer, capped by time or by a number of completed purchases. It can stack with
   other checkout adjustments and is applied before commission and recipient
