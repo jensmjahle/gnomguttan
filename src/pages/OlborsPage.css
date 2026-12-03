@@ -1614,3 +1614,45 @@
 .olbors .ol-gift-toggle button[aria-pressed="false"] { background: transparent; color: var(--text-primary); border: 1px solid var(--border); }
 
 .olbors .ol-modal .ol-gift-toggle > button { flex: 1 1 0; }
+
+/* Checkout is isolated from the other Ølbørs dialogs and the site theme. */
+.olbors .ol-purchase-dialog {
+  box-sizing: border-box; margin: 0; border: 0; width: 100%; height: 100%;
+  max-width: none; max-height: none; color: var(--text-primary); background: transparent;
+}
+.olbors .ol-purchase-dialog:not([open]) { display: none; }
+.olbors .ol-purchase-dialog::backdrop { background: #060903aa; }
+.olbors .ol-purchase-dialog > .ol-purchase-card {
+  width: min(480px, 100%); max-height: calc(100dvh - 2rem); min-height: 0;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden; padding: 0;
+}
+.olbors .ol-purchase-header, .olbors .ol-purchase-fields, .olbors .ol-purchase-footer { padding: 13px 18px; }
+.olbors .ol-purchase-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); }
+.olbors .ol-purchase-header h2 { margin: 2px 0 0; font-size: clamp(1.2rem, 5vw, 1.55rem); overflow-wrap: anywhere; }
+.olbors .ol-purchase-eyebrow { font-size: .75rem; color: var(--text-secondary); }
+.olbors .ol-purchase-close { flex: 0 0 44px; padding: 0; font-size: 1.4rem; line-height: 1; }
+.olbors .ol-purchase-fields { overflow: auto; overscroll-behavior: contain; display: grid; align-content: start; gap: 12px; }
+.olbors .ol-purchase-fields label { display: grid; gap: 4px; margin: 0; min-width: 0; }
+.olbors .ol-purchase-fields select, .olbors .ol-purchase-fields input { width: 100%; box-sizing: border-box; }
+.olbors .ol-purchase-card .ol-gift-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.olbors .ol-purchase-card .ol-gift-toggle button { padding: 6px 4px; }
+.olbors .ol-purchase-card .ol-gift-toggle button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.olbors .ol-purchase-recipient { display: flex; align-items: center; gap: 9px; padding: 8px 10px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 10px; }
+.olbors .ol-purchase-recipient small { display: block; color: var(--text-secondary); }
+.olbors .ol-purchase-quantity { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.olbors .ol-purchase-quantity label:only-child { grid-column: 1 / -1; }
+.olbors .ol-serving-summary { display: flex; justify-content: space-between; gap: 8px; margin: 0; }
+.olbors .ol-purchase-footer { border-top: 1px solid var(--border); }
+.olbors .ol-purchase-footer .ol-checkout-total { display: flex; justify-content: space-between; gap: 8px; border: 0; padding: 0 0 10px; margin: 0; font-size: 1rem; }
+.olbors .ol-purchase-footer > button { width: 100%; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.olbors .ol-purchase-footer > button:disabled { opacity: .55; }
+.olbors .ol-purchase-error, .olbors .ol-purchase-hint { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.olbors .ol-purchase-error p { margin: 0 0 6px; }
+@media (max-width: 639px) {
+  .olbors .ol-purchase-dialog { align-items: flex-end; padding: 0; }
+  .olbors .ol-purchase-dialog > .ol-purchase-card { max-height: calc(100dvh - 10px); }
+  .olbors .ol-purchase-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+.olbors .ol-market-empty { grid-column: 1 / -1; padding: 12px; color: var(--text-secondary); }
+.olbors .ol-purchase-card button { min-height: 44px; }

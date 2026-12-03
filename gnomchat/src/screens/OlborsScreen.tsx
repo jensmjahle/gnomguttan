@@ -243,10 +243,12 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const own = snapshot.customers.find((customer) => customer.id === snapshot.myCustomerId);
   const missing = (own?.missingProfileFields?.length ?? 0) > 0;
   const recipients = snapshot.customers.filter((customer) => customer.id !== snapshot.myCustomerId);
-  const recipient = buyForOthers && beer.allow_buy_for_others ? recipients.find((customer) => customer.id === recipientId) : undefined;
+  const isGift = buyForOthers && !!beer.allow_buy_for_others;
+  const recipient = isGift ? recipients.find((customer) => customer.id === recipientId) : undefined;
   const recipientKey = recipient?.id ?? null;
-  const canQuote = snapshot.event.status === 'live' && !!own && !missing && beer.active && !!currentVolume && qty <= remaining && (!buyForOthers || !!recipient);
-  const quoteKey = JSON.stringify([exchangeId, beer.id, beer.current_price, beer.fixed_price, beer.other_price_adjustment, qty, volume, recipientKey, snapshot.event.checkoutRevision, snapshot.event.superOffer?.id, nonce]);
+  const saleOpen = snapshot.event.status === 'live' && beer.active;
+  const canQuote = mode === 'checkout' && saleOpen && !!own && !missing && !!currentVolume && qty <= remaining && (!isGift || !!recipient);
+  const quoteKey = JSON.stringify([exchangeId, beer.id, beer.current_price, beer.base_price, beer.fixed_price, beer.allow_buy_for_others, beer.other_price_adjustment, qty, volume, recipientKey, snapshot.event.checkoutRevision, snapshot.event.superOffer?.id, nonce]);
   const quote = canQuote && quoted?.key === quoteKey ? quoted.quote : null;
 
   useEffect(() => {
@@ -299,12 +301,16 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
       ) : (
         <>
           {beer.fixed_price ? <T size={13} muted>Fastpris · {money(beer.current_price)} {currency}/L</T> : null}
+          {beer.volumes.length === 1 ? (
+            <View style={styles.line}><T weight={600} muted>Servering</T><T weight={700}>{beer.volumes[0].volume_ml} ml{beer.volumes[0].stock === 0 ? ' · Utsolgt' : ''}</T></View>
+          ) : <>
           <T weight={600} muted>Volum</T>
           <View style={styles.wrap}>{beer.volumes.map((v) => v.stock === 0 ? (
             <T key={v.volume_ml} size={13} muted style={{ padding: 8 }}>{v.volume_ml} ml · Utsolgt</T>
           ) : (
             <Chip key={v.volume_ml} label={`${v.volume_ml} ml${v.stock != null ? ` · ${v.stock} igjen` : ''}`} selected={volume === v.volume_ml} onPress={() => { if (!busy) { setError(''); setVolume(v.volume_ml); setQty((n) => Math.max(1, Math.min(n, v.stock ?? max))); } }} />
           ))}</View>
+          </>}
           {max > 1 ? (
             <View style={styles.qty}>
               <T style={{ flex: 1 }}>Antall</T>
@@ -315,11 +321,20 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
           ) : null}
           {beer.allow_buy_for_others && recipients.length > 0 ? (
             <>
-              <View style={styles.wrap} accessibilityLabel="Hvem er kjøpet til?">
-                <Chip label="Kjøp til meg" selected={!buyForOthers} onPress={() => { if (!busy && buyForOthers) { setError(''); setBuyForOthers(false); setRecipientId(null); setRecipientOpen(false); } }} />
-                <Chip label="Kjøp til andre" selected={buyForOthers} onPress={() => { if (!busy && !buyForOthers) { setError(''); setBuyForOthers(true); setRecipientSearch(''); } }} />
+              <View style={[styles.wrap, { gap: 6 }]}>
+                {[false, true].map((gift) => (
+                  <Pressable key={String(gift)} accessibilityRole="button" accessibilityState={{ selected: isGift === gift, disabled: busy }} disabled={busy}
+                    onPress={() => {
+                      if (isGift === gift) return;
+                      setError(''); setBuyForOthers(gift); setRecipientId(null); setRecipientOpen(false); setRecipientSearch('');
+                    }}
+                    style={({ pressed }) => [{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 10, padding: 6,
+                      borderColor: isGift === gift ? tokens.accent : tokens.border, backgroundColor: isGift === gift ? tokens.accentMuted : pressed ? tokens.bgHover : tokens.bgCard }]}>
+                    <T size={13} weight={700} color={isGift === gift ? tokens.accent : tokens.textPrimary} style={{ textAlign: 'center' }}>{gift ? 'Kjøp til andre' : 'Kjøp til meg'}</T>
+                  </Pressable>
+                ))}
               </View>
-              {buyForOthers ? (
+              {isGift ? (
                 <Card>
                   <Pressable
                     accessibilityRole="button"
@@ -344,11 +359,12 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
                       ))}
                     </>
                   ) : null}
-                  {recipient ? <T size={13} muted>Du betaler. {recipient.name} får drikken og ser at du kjøpte den.</T> : <T size={13} muted>Velg en mottaker for å se prisen.</T>}
+                  {recipient ? <T size={13} muted>Beløpet legges på din barregning. {recipient.name} ser hvem som kjøpte.</T> : <T size={13} muted>Velg en mottaker for å se prisen.</T>}
                 </Card>
               ) : null}
             </>
           ) : null}
+          {!saleOpen ? <T size={13} muted>Kjøpet er ikke tilgjengelig lenger.</T> : remaining === 0 ? <T size={13} muted>Denne serveringen er utsolgt.</T> : qty > remaining ? <T size={13} muted>Bare {remaining} igjen. Velg et lavere antall.</T> : null}
           {!own ? <T size={13} muted>Bli med på markedet for å handle.</T> : missing ? <Button title="Fullfør profilen din" icon="person-outline" variant="secondary" onPress={onProfile} /> : null}
           {quote ? (
             <Card>
@@ -356,7 +372,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
               {quote.commissionFee !== 0 ? <View style={styles.line}><T>Kurtasje</T><T weight={700}>{money(quote.commissionFee)} {currency}</T></View> : null}
               {quote.adjustments.map((adjustment, index) => <View key={index} style={styles.line}><T style={{ flex: 1 }}>{adjustment.name}</T><T color={adjustment.percent < 0 ? tokens.success : tokens.error}>{adjustment.percent > 0 ? '+' : ''}{money(adjustment.percent)} %</T></View>)}
               {quote.adjustments.length > 0 && quote.adjustedSubtotal != null ? <View style={styles.line}><T size={13} muted>Varepris etter påslag og rabatter</T><T weight={700}>{money(quote.adjustedSubtotal)} {currency}</T></View> : null}
-              {quote.recipientAdjustment ? <View style={styles.line}><T style={{ flex: 1 }}>Mottakerprisjustering</T><T>{quote.recipientAdjustment > 0 ? '+' : ''}{money(quote.recipientAdjustment)} {currency}</T></View> : null}
+              {quote.recipientAdjustment ? <View style={styles.line}><T style={{ flex: 1 }}>Prisjustering ved gavekjøp</T><T>{quote.recipientAdjustment > 0 ? '+' : ''}{money(quote.recipientAdjustment)} {currency}</T></View> : null}
               <Divider />
               <View style={styles.line}><T weight={800}>Du betaler</T><T weight={800} size={18}>{money(quote.total)} {currency}</T></View>
             </Card>
