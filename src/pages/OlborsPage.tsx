@@ -10,6 +10,7 @@ import { HouseSummary, PricingControls, type PricingSettings, type House } from 
 import { MarketEventBanner, MarketEventControls, type MarketEvent, type MarketSettings } from "@/components/olbors/MarketEvents";
 import { useAuthStore } from "@/store/authStore";
 import { MobileHourlyChange, PriceGauge } from "@/components/olbors/PriceGauge";
+import { BeerPromotionControls, PromotionBadge, type BeerPromotion } from "@/components/olbors/BeerPromotionControls";
 import { KioskDashboard, type KioskRecords } from "@/components/olbors/KioskDashboard";
 import "./OlborsPage.css";
 import {
@@ -48,6 +49,7 @@ type Exchange = {
 type Volume = { volume_ml: number; stock?: number };
 type Beer = {
   id: string;
+  promotion?: BeerPromotion | null;
   name: string;
   brewery: string;
   style: string;
@@ -114,7 +116,7 @@ type Snapshot = {
   beers: Beer[];
   customers: Customer[];
   transactions: Tx[];
-  beerPopularity?: { id: string; name: string; quantity: number; liters: number }[];
+  beerPopularity?: { id: string; name: string; quantity: number; liters: number; revenue: number }[];
   kioskRecords?: KioskRecords;
   isAdmin: boolean;
   myCustomerId: string | null;
@@ -402,7 +404,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const quantityLimit = Math.min(maxUnitsPerPurchase, activeServing?.stock ?? maxUnitsPerPurchase);
   const purchasable = data?.event.status === "live" && buy?.active && !!activeServing && quantityLimit > 0;
   const canQuote = purchasable && !awaitingRecipient && Number.isInteger(qty) && qty >= 1 && qty <= quantityLimit;
-  const quoteKey = JSON.stringify([eventId, buyId, buy?.current_price, buy?.base_price, buy?.fixed_price, buy?.allow_buy_for_others, buy?.other_price_adjustment, data?.event.checkoutRevision, data?.event.superOffer?.id, qty, volume, effectiveRecipientId, quoteNonce]);
+  const quoteKey = JSON.stringify([eventId, buyId, buy?.current_price, buy?.base_price, buy?.fixed_price, buy?.allow_buy_for_others, buy?.other_price_adjustment, buy?.promotion?.id, data?.event.checkoutRevision, data?.event.superOffer?.id, qty, volume, effectiveRecipientId, quoteNonce]);
   const activeCheckout = canQuote && checkout?.key === quoteKey ? checkout : null;
   const currentQuote = activeCheckout?.quote;
   const quoteLoading = canQuote && !activeCheckout;
@@ -760,6 +762,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                       <img className="ol-mobile-beer-image" src={b.image_url || defaultBeerIcon} alt="" />
                       <h2>{kiosk ? b.name : <Link to={`/olbors/${eventId}/beer/${b.id}`}>{b.name}</Link>}</h2>
                       <p>{b.abv}%{b.style ? ` · ${b.style}` : ""}</p>
+                      {b.promotion && <PromotionBadge promotion={b.promotion} compact />}
                     </div>
                     <strong className="ol-price">
                       {money(b.current_price)} <small>kr/l</small>
@@ -949,7 +952,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             <>
               <div className="ol-admin-kiosk"><button type="button" onClick={openKiosk}>Åpne kiosk</button></div>
               <nav className="ol-admin-sections" aria-label="Administrasjonsområder">
-                {[["events", "Markedshendelser", "Børskrakk, boom og automatikk"], ["offers", "Supertilbud", "Tilbudspris og førstemann til mølla"], ["checkout", "Kurtasje og rabatter", "Personlige kjøpsregler"], ["pricing", "Prisalgoritme", "Kjøpstrykk og tapsvern"], ["beers", "Øl og lager", "Bilder, priser og serveringer"], ["roles", "Brukerroller", "Administratorer og deltakere"]].map(([id, label, description]) => <a key={id} href={`#ol-admin-${id}`}><strong>{label}</strong><small>{description}</small></a>)}
+                {[["events", "Markedshendelser", "Børskrakk, boom og automatikk"], ["offers", "Supertilbud", "Tilbudspris og førstemann til mølla"], ["promotions", "Rabatt på et øl", "Tidsbegrenset eller for neste kjøp"], ["checkout", "Kurtasje og rabatter", "Personlige kjøpsregler"], ["pricing", "Prisalgoritme", "Kjøpstrykk og tapsvern"], ["beers", "Øl og lager", "Bilder, priser og serveringer"], ["roles", "Brukerroller", "Administratorer og deltakere"]].map(([id, label, description]) => <a key={id} href={`#ol-admin-${id}`}><strong>{label}</strong><small>{description}</small></a>)}
               </nav>
               {data.event.house && <HouseSummary house={data.event.house} />}
               {data.event.offerSettings && <SuperOfferControls key={JSON.stringify(data.event.offerSettings)} settings={data.event.offerSettings} offer={data.event.superOffer ?? null} beers={data.beers} busy={busy}
@@ -972,6 +975,9 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                   <button disabled={busy}>Lagre kjøpsgrense</button>
                 </form>
               </section>
+              <BeerPromotionControls beers={data.beers} live={data.event.status === "live"} busy={busy}
+                onStart={(id, request) => action(() => appApi.post(`/olbors/${eventId}/beers/${id}/promotion`, request))}
+                onStop={(id) => action(() => appApi.delete(`/olbors/${eventId}/beers/${id}/promotion`))} />
               {data.event.pricingSettings && data.event.house && <PricingControls
                 key={JSON.stringify(data.event.pricingSettings)}
                 settings={data.event.pricingSettings} house={data.event.house} busy={busy}
@@ -1231,6 +1237,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 <p><span>{buy.fixed_price ? "Fast pris" : "Ølpris"}{currentQuote.superOfferApplied ? " · Supertilbud" : ""}</span><strong>{money(currentQuote.subtotal)} kr</strong></p>
                 {currentQuote.adjustments.map((adjustment, index) => <p key={index} className={adjustment.percent < 0 ? "ol-up" : "ol-down"}><span>{adjustment.name}</span><strong>{adjustment.percent > 0 ? "+" : ""}{money(adjustment.percent)} %</strong></p>)}
                 {currentQuote.adjustments.length > 0 && <p><span>Pris etter rabatt og påslag</span><strong>{money(currentQuote.adjustedSubtotal)} kr</strong></p>}
+                {(currentQuote.promotionDiscount ?? 0) > 0 && <p className="ol-up"><span>Øltilbud (−{currentQuote.promotionPercent} %)</span><strong>−{money(currentQuote.promotionDiscount ?? 0)} kr</strong></p>}
                 {currentQuote.commissionFee !== 0 && <p><span>Kurtasje</span><strong>{money(currentQuote.commissionFee)} kr</strong></p>}
                 {effectiveRecipientId && <p><span>Prisjustering ved gavekjøp</span><strong>{(currentQuote.recipientAdjustment ?? 0) > 0 ? "+" : ""}{money(currentQuote.recipientAdjustment ?? 0)} kr</strong></p>}
               </div>}

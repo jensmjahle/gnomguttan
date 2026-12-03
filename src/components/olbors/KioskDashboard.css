@@ -28,12 +28,13 @@
 .ol-tv .ol-tv-heading { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
 .ol-tv .ol-tv-beers { display: grid; grid-template-columns: repeat(var(--tv-columns, 1), minmax(0, 255px)); grid-auto-rows: 1fr; gap: clamp(5px, .5vw, 11px); }
 .ol-tv .ol-tv-beer {
-  display: grid; grid-template-rows: 2.2em 2.4em 1.25em auto 2em; gap: 4px;
-  min-width: 0; min-height: 8.9em; padding: clamp(6px, .55vw, 12px);
+  display: grid; grid-template-rows: minmax(2.35em, auto) 1.25em auto 2em; gap: 4px;
+  min-width: 0; min-height: 7.6em; padding: clamp(6px, .55vw, 12px);
   font-size: clamp(.75rem, .85vw, 1.12rem);
   border: 1px solid var(--border); border-radius: 11px;
   background: var(--bg-secondary, var(--bg-card));
 }
+.ol-tv .ol-tv-beer-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; }
 .ol-tv .ol-tv-beer img { display: block; width: 2.2em; height: 2.2em; object-fit: contain; justify-self: start; }
 .ol-tv .ol-tv-beer h3 {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -55,20 +56,20 @@
 .ol-tv .ol-tv-moves ol { padding: 0; margin: 0; list-style: none; }
 .ol-tv .ol-tv-moves li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; margin: 4px 0; font-size: .85em; }
 .ol-tv .ol-tv-moves li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ol-tv .ol-tv-rank { min-width: 0; }
-.ol-tv .ol-tv-rank ol, .ol-tv .ol-tv-recent ol, .ol-tv .ol-tv-popularity ul { list-style: none; padding: 0; margin: 0; }
-.ol-tv .ol-tv-rank li {
-  display: grid; grid-template-columns: 1.5em auto minmax(0, 1fr) auto; align-items: center; gap: 7px;
-  min-height: 2em; padding: 4px 0; font-size: clamp(.82rem, 1vw, 1.25rem);
+.ol-tv .ol-tv-rankings .ol-podium {
+  min-width: 0; min-height: 0; padding: clamp(8px, .8vw, 16px);
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center;
 }
-.ol-tv .ol-tv-rank li + li, .ol-tv .ol-tv-recent li + li { border-top: 1px solid var(--border); }
-.ol-tv .ol-tv-rank-place { display: grid; place-items: center; min-height: 1.5em; border-radius: 6px; color: var(--text-secondary); background: var(--bg-secondary); font-weight: 700; }
-.ol-tv .ol-tv-rank li:first-child .ol-tv-rank-place { background: var(--accent); color: var(--accent-fg); }
-.ol-tv .ol-tv-rank .ol-small-avatar { display: grid; place-items: center; width: 1.65em; height: 1.65em; border-radius: 50%; background: var(--bg-secondary); font-size: .82em; }
-.ol-tv .ol-tv-rank-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.ol-tv .ol-tv-rank strong { white-space: nowrap; }
-.ol-tv .ol-tv-rank strong small, .ol-tv .ol-tv-recent time { color: var(--text-secondary); font-size: .8em; }
-.ol-tv .ol-tv-caution { align-self: start; }
+.ol-tv .ol-tv-rankings .ol-podium h2 { font-size: clamp(.9rem, 1.1vw, 1.35rem); margin: 0 0 .5em; }
+.ol-tv .ol-tv-rankings .ol-podium-avatar { width: clamp(25px, 3.4vh, 43px); height: clamp(25px, 3.4vh, 43px); }
+.ol-tv .ol-tv-rankings .ol-podium-name { font-size: clamp(.68rem, .88vw, 1.05rem); }
+.ol-tv .ol-tv-rankings .ol-podium-score { font-size: clamp(.64rem, .8vw, 1rem); }
+.ol-tv .ol-tv-rankings .ol-podium-place-1 .ol-podium-step { height: clamp(26px, 5.3vh, 58px); }
+.ol-tv .ol-tv-rankings .ol-podium-place-2 .ol-podium-step { height: clamp(20px, 3.8vh, 40px); }
+.ol-tv .ol-tv-rankings .ol-podium-place-3 .ol-podium-step { height: clamp(15px, 2.6vh, 28px); }
+.ol-tv .ol-tv-recent ol, .ol-tv .ol-tv-popularity ul { list-style: none; padding: 0; margin: 0; }
+.ol-tv .ol-tv-recent li + li { border-top: 1px solid var(--border); }
+.ol-tv .ol-tv-recent time { color: var(--text-secondary); font-size: .8em; }
 .ol-tv .ol-tv-recent li { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; padding: .43em 0; font-size: clamp(.78rem, 1vw, 1.18rem); }
 .ol-tv .ol-tv-recent li > span:first-child :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ol-tv .ol-tv-recent small { color: var(--text-secondary); }
@@ -86,7 +87,7 @@
 @media (min-width: 1050px) {
   .olbors.ol-tv:not(.ol-kiosk) { height: 100dvh; grid-template-rows: auto minmax(0, 1fr); }
   .ol-tv .ol-tv-layout { grid-template-columns: minmax(0, 1fr) minmax(240px, 21%); }
-  .ol-tv .ol-tv-rankings { align-content: stretch; grid-template-rows: repeat(4, minmax(min-content, 1fr)) auto; }
+  .ol-tv .ol-tv-rankings { align-content: stretch; grid-template-rows: repeat(4, minmax(min-content, 1fr)); }
   .ol-tv .ol-tv-main, .ol-tv .ol-tv-rankings { min-height: 0; }
   .ol-tv .ol-tv-connection { position: fixed; z-index: 5; top: var(--tv-pad); right: var(--tv-pad); background: var(--bg-card); }
 }

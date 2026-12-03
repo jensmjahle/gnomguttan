@@ -8,9 +8,10 @@ export function beerPopularity(exchange) {
   const names = new Map(exchange.beers.map(({ id, name }) => [id, name]));
   for (const tx of exchange.transactions) {
     const id = tx.event_beer_id;
-    const row = byBeer.get(id) ?? { id, name: names.get(id) ?? "Ukjent øl", quantity: 0, liters: 0 };
+    const row = byBeer.get(id) ?? { id, name: names.get(id) ?? "Ukjent øl", quantity: 0, liters: 0, revenue: 0 };
     row.quantity += Number(tx.qty);
     row.liters += liters(tx);
+    row.revenue = Math.round((row.revenue + total(tx)) * 100) / 100;
     byBeer.set(id, row);
   }
   return [...byBeer.values()].sort((a, b) => b.quantity - a.quantity || b.liters - a.liters || a.id.localeCompare(b.id));

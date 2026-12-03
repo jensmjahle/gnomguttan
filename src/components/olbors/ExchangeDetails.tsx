@@ -1,3 +1,4 @@
+import { PromotionBadge, type BeerPromotion } from "./BeerPromotionControls";
 import { CAN_OUTLINE, volumeIllustration } from "@/utils/olborsVolume";
 import { useEffect, useMemo, useState, type PointerEvent } from "react";
 import { Link } from "react-router-dom";
@@ -251,6 +252,7 @@ export function BeerDetails({
     min_price?: number;
     max_price?: number;
     fixed_price?: boolean;
+    promotion?: BeerPromotion | null;
     volumes: { volume_ml: number; stock?: number }[];
   };
   history: HistoryPoint[];
@@ -301,6 +303,7 @@ export function BeerDetails({
         <div className="ol-beer-identity"><img src={beer.image_url || defaultBeerIcon} alt={beer.name} onError={(e) => { e.currentTarget.src = defaultBeerIcon; }} /><div><span className="ol-beer-eyebrow">{beer.style || "Øl"}</span><h2>{beer.name}</h2><p>{beer.brewery}</p></div></div>
         <strong className="ol-beer-hero-price">{money(beer.current_price)} <small>kr/l</small></strong>
         {beer.fixed_price ? <p className="ol-beer-hero-change">Fast pris<small>Ølet følger ikke børsreglene.</small></p> : <p className={`ol-beer-hero-change ${change >= 0 ? "ol-up" : "ol-down"}`}>{change >= 0 ? "+" : ""}{money(changePercent)} % ({money(change)} kr/l)<small>i valgt periode</small></p>}
+        {beer.promotion && <p><PromotionBadge promotion={beer.promotion} /></p>}
         <button className="ol-beer-detail-buy" disabled={busy || !!notForSale} onClick={onBuy}>{notForSale ?? "Kjøp øl"}</button>
       </section>
       <section className="ol-card ol-beer-about">

@@ -39,7 +39,7 @@ export function ClosedOverview({ summary, customers, eventId, kiosk, myCustomerI
   const rankings = [
     { title: "Mest væske konsumert", unit: "L", entries: ranking("liters") },
     { title: "Høyest barregning", unit: "kr", entries: ranking("spend") },
-    { title: "Høyeste toppromille", unit: "‰", entries: ranking("peakBac") },
+    { title: kiosk ? "Høyeste estimerte promille" : "Høyeste toppromille", unit: "‰", entries: ranking("peakBac") },
     { title: "Alkoholenheter", unit: "enh.", entries: ranking("alcoholUnits") },
   ];
   const favorite = summary.personal?.beers[0];
@@ -65,7 +65,7 @@ export function ClosedOverview({ summary, customers, eventId, kiosk, myCustomerI
         {!list.entries.length && <p>Ingen deltakere.</p>}
       </section>)}
     </div>
-    <small>Toppromille er høyeste beregnede verdi under børsen, med forbrenning mellom kjøp. Manglende vekt vises som «–». Et underholdningsestimat, ikke en måling. Én alkoholenhet er 12 gram ren alkohol.</small>
+    {!kiosk && <small>Toppromille er høyeste beregnede verdi under børsen, med forbrenning mellom kjøp. Manglende vekt vises som «–». Et underholdningsestimat, ikke en måling. Én alkoholenhet er 12 gram ren alkohol.</small>}
     <div className="ol-final-stat-panels">
       <section className="ol-card">
         <h2>Hele børsen i tall</h2>

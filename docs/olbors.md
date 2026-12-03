@@ -37,8 +37,12 @@ The old Vue/PostgreSQL service is not needed for normal operation.
   configured number of servings to other participants in that exchange, their
   later purchases at market price receive the configured percentage discount.
   Gifts at fixed price count toward the threshold, but fixed-price orders stay exempt.
-  A new quote is needed if the recipient, serving
-  quantity or price configuration changes; reopening checkout does not reroll
+  Admins can start a live percentage discount on a single active market-price
+  beer, capped by time or by a number of completed purchases. It can stack with
+  other checkout adjustments and is applied before commission and recipient
+  adjustments. The transaction consumes at most one slot, only after the
+  purchase succeeds; a stale quote must be refreshed. Fixed-price beer stays exempt.
+  A new quote is needed if the recipient, serving quantity or price configuration changes; reopening checkout does not reroll
   a random adjustment within the configured interval.
   Idempotency keys prevent duplicate purchases. The receipt's `unit_price` field
   retains the legacy meaning (the entire receipt including quantity and commission);
@@ -53,9 +57,12 @@ An exchange admin can open `/olbors/:eventId/kiosk?key=...`. This route has no
 Gnomguttan navbar, footer or login requirement. The unguessable key grants only
 read access and can be rotated by an exchange admin. Customer private profile
 fields are omitted. QR codes and the fullscreen button are removed from the kiosk.
-At TV widths the kiosk shows up to nine drinks across on one row, rotating
-pages every 15 seconds when needed. It also shows the four top-three podiums
-and a popularity chart based on servings purchased across the entire exchange.
+At TV widths the kiosk balances drink cards over two rows and adapts the number
+of columns to the actual available width. It rotates pages when needed. Four
+top-three podiums stay at the right, and the turnover chart is based on the
+total NOK receipts per beer across the exchange. New purchases and records
+have a brief confetti notice; a new boom or crash has a single color pulse,
+disabled if reduced motion is requested.
 The browser can still be put into fullscreen using its normal controls.
 
 ## Storage and deployment

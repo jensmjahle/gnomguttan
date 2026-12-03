@@ -657,7 +657,7 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
         assert.ok(stats.bacDetails.available && stats.bac > 0);
       }
       assert.equal(after.customers.find((c) => c.id === other.id).alcoholUnits, 0);
-      assert.deepEqual(after.beerPopularity, [{ id: locked.body.id, name: "Testshot", quantity: 2, liters: .08 }]);
+      assert.deepEqual(after.beerPopularity, [{ id: locked.body.id, name: "Testshot", quantity: 2, liters: .08, revenue: 20 }]);
       const history = (id) => request("GET", `/${event.id}/transactions?customerId=${id}`).then((r) => r.body);
       const received = await history(receiver.id);
       assert.equal(received.total, 1);
@@ -679,6 +679,131 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       assert.equal(regularQuote.adjustments.length, 1);
       assert.deepEqual(regularQuote.adjustments, reopened.adjustments);
       assert.equal(regularQuote.total, reopened.total);
+    });
+    await t.test("admin promotions are scoped, live, revision-bound and consume accepted checkouts only", async () => {
+      const event = (await request("POST", "", { name: "Admin promotion test" })).body;
+      const eventPath = `/${event.id}`;
+      for (const uid of [1, 2]) {
+        const member = (await request("POST", `${eventPath}/join`, {}, uid)).body;
+        await request("PUT", `${eventPath}/customers/${member.id}`, completeProfile, uid);
+      }
+      const item = (await request("POST", `${eventPath}/beers`, { ...beerBody, cost_price: 1 })).body;
+      const locked = (await request("POST", `${eventPath}/beers`, { ...beerBody, fixed_price: true })).body;
+      const inactive = (await request("POST", `${eventPath}/beers`, { ...beerBody, active: false })).body;
+      const endpoint = `${eventPath}/beers/${item.id}/promotion`;
+      const view = () => request("GET", eventPath, undefined, 2).then((r) => r.body);
+      const findBeer = (snapshot) => snapshot.beers.find((beer) => beer.id === item.id);
+      assert.equal((await request("POST", endpoint, { percent: 20, purchaseCount: 1 })).status, 409, "closed exchange");
+      await request("PUT", eventPath, { status: "live", maxUnitsPerPurchase: 2, pricingSettings: { aggressionPercent: 0 }, checkoutSettings: { fixedFee: 8 } });
+      assert.equal((await request("POST", endpoint, { percent: 20, purchaseCount: 1 }, 2)).status, 403);
+      for (const unavailable of [locked, inactive]) assert.equal((await request("POST", `${eventPath}/beers/${unavailable.id}/promotion`, { percent: 20, purchaseCount: 1 })).status, 409);
+      for (const invalid of [
+        { percent: 0, purchaseCount: 1 }, { percent: 91, purchaseCount: 1 }, { percent: "20", purchaseCount: 1 },
+        { percent: 20 }, { percent: 20, purchaseCount: 1, durationMinutes: 4 }, { percent: 20, durationMinutes: 1.5 },
+        { percent: 20, durationMinutes: 1441 }, { percent: 20, purchaseCount: 1001 }, { percent: 20, purchaseCount: null },
+      ]) assert.equal((await request("POST", endpoint, invalid)).status, 400);
+      const order = { beerId: item.id, qty: 2, volume_ml: 500, expectedPrice: item.current_price };
+      const quoteFor = (uid) => request("POST", `${eventPath}/quote`, order, uid).then((r) => r.body);
+      const buy = (uid, requestId, quoteId) => request("POST", `${eventPath}/purchases`, { ...order, requestId, quoteId }, uid);
+      const original = await quoteFor(1);
+      assert.equal(original.promotionId, null);
+
+      const abort = new AbortController();
+      try {
+        const stream = await fetch(`${base}/olbors${eventPath}/stream?token=test-member`, { signal: abort.signal });
+        assert.equal(stream.status, 200);
+        const reader = stream.body.getReader();
+        await reader.read();
+        const notified = reader.read();
+        const promotionResult = await request("POST", endpoint, { percent: 20, purchaseCount: 1 });
+        assert.equal(promotionResult.status, 200);
+        const promo = promotionResult.body.promotion;
+        assert.equal(promo.remainingPurchases, 1);
+        assert.equal(promo.endsAt, null);
+        const eventChunk = await Promise.race([notified, new Promise((_, reject) => {
+          const timer = setTimeout(() => reject(Error("Promotion did not publish an SSE change")), 2000);
+          timer.unref();
+        })]);
+        assert.match(new TextDecoder().decode(eventChunk.value), /event: change/);
+        assert.equal((await request("POST", endpoint, { percent: 12, durationMinutes: 3 })).status, 409);
+        assert.equal((await request("DELETE", endpoint, undefined, 2)).status, 403);
+        const exposed = findBeer(await view());
+        assert.deepEqual(exposed.promotion, promo);
+        assert.equal(exposed.promotion_revision, undefined);
+        assert.equal(exposed.current_price, item.current_price);
+        assert.equal((await buy(1, "no-promotion-quote")).status, 409);
+        assert.equal((await buy(1, "old-promotion-quote", original.id)).status, 409);
+        const [q1, q2, reopen] = await Promise.all([quoteFor(1), quoteFor(2), quoteFor(1)]);
+        assert.equal(q1.id !== reopen.id, true);
+        assert.equal(q1.promotionId, promo.id);
+        assert.equal(q1.promotionPercent, 20);
+        assert.equal(q1.promotionDiscount, 20);
+        assert.equal(q1.subtotal, 100);
+        assert.equal(q1.adjustedSubtotal, 100);
+        assert.equal(q1.commissionFee, 8);
+        assert.equal(q1.total, 88);
+        assert.equal(findBeer(await view()).promotion.remainingPurchases, 1, "quotes do not reserve or consume a use");
+        const attempts = [[1, "promo-counted-instance-1", q1.id], [2, "promo-counted-instance-2", q2.id]];
+        const bought = await Promise.all(attempts.map((args) => buy(...args)));
+        const accepted = bought.findIndex((response) => response.status === 200);
+        assert.ok(accepted >= 0);
+        assert.equal(bought[1 - accepted].status, 409);
+        const receipt = bought[accepted].body;
+        assert.equal(receipt.qty, 2, "two servings count as one discounted purchase");
+        assert.equal(receipt.promotion_id, promo.id);
+        assert.equal(receipt.promotion_discount, 20);
+        assert.equal(receipt.total_price, 88);
+        assert.equal((await buy(...attempts[accepted])).body.id, receipt.id, "request retry stays idempotent after exhaustion");
+        assert.equal((await buy(1, "pre-promotion-exhausted", original.id)).status, 409);
+        assert.equal((await buy(1, "reopened-promo-exhausted", reopen.id)).status, 409);
+        assert.equal(findBeer(await view()).promotion, undefined);
+      } finally { abort.abort(); }
+
+      const timed = (await request("POST", endpoint, { percent: 10.5, durationMinutes: 1 })).body.promotion;
+      const dated = await quoteFor(1);
+      assert.equal(dated.expiresAt, timed.endsAt);
+      assert.equal(dated.promotionDiscount, 10.5);
+      await db.collection(EXCHANGES).updateOne({ id: event.id, "beers.id": item.id }, { $set: { "beers.$.promotion.endsAt": new Date(Date.now() - 10).toISOString() } });
+      assert.equal(findBeer(await view()).promotion, undefined, "expiry is enforced even before the worker reads it");
+      assert.equal((await buy(1, "expired-clock-promotion", dated.id)).status, 409);
+      const beforeWorker = await db.collection(EXCHANGES).findOne({ id: event.id });
+      await tickOlborsMarkets({ getDatabase: async () => db, now: Date.now() });
+      const afterWorker = await db.collection(EXCHANGES).findOne({ id: event.id });
+      assert.equal(afterWorker.beers.find((b) => b.id === item.id).promotion, undefined);
+      assert.ok(afterWorker.version > beforeWorker.version, "expiry is a versioned change for live clients");
+      const stoppable = (await request("POST", endpoint, { percent: 8, purchaseCount: 3 })).body.promotion;
+      const toStop = await quoteFor(1);
+      assert.equal(toStop.promotionId, stoppable.id);
+      assert.equal((await request("DELETE", endpoint)).status, 200);
+      assert.equal(findBeer(await view()).promotion, undefined);
+      assert.equal((await buy(1, "stopped-promo-quote", toStop.id)).status, 409);
+      const ordinary = await quoteFor(1);
+      assert.equal(ordinary.promotionId, null);
+      assert.equal(ordinary.total, 108);
+
+      await request("POST", endpoint, { percent: 8, purchaseCount: 3 });
+      await request("PUT", eventPath, { status: "closed" });
+      await request("PUT", eventPath, { status: "live" });
+      assert.equal(findBeer(await view()).promotion, undefined, "old promotion cannot resurrect after reopening");
+    });
+    await t.test("promotion discounts never debit stock or a use when loss protection rejects", async () => {
+      const event = (await request("POST", "", { name: "Promotion guard test" })).body;
+      const eventPath = `/${event.id}`;
+      const buyer = (await request("POST", `${eventPath}/join`)).body;
+      await request("PUT", `${eventPath}/customers/${buyer.id}`, completeProfile);
+      const beer = (await request("POST", `${eventPath}/beers`, { ...beerBody, cost_price: 80 })).body;
+      await request("PUT", eventPath, { status: "live", pricingSettings: { lossLimit: 10 } });
+      await request("POST", `${eventPath}/beers/${beer.id}/promotion`, { percent: 90, purchaseCount: 1 });
+      const order = { beerId: beer.id, qty: 1, volume_ml: 500, expectedPrice: beer.current_price };
+      const quote = (await request("POST", `${eventPath}/quote`, order)).body;
+      assert.equal(quote.total, 5);
+      const refused = await request("POST", `${eventPath}/purchases`, { ...order, requestId: "guarded-promo-checkout", quoteId: quote.id });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error, /Tapsvernet/);
+      const after = (await request("GET", eventPath)).body;
+      assert.equal(after.beers[0].promotion.remainingPurchases, 1);
+      assert.equal(after.beers[0].volumes[0].stock, 10);
+      assert.equal(after.transactions.length, 0);
     });
     await t.test("superoffers have atomic first-come slots and log price changes without purchases", async () => {
       const event = (await request("POST", "", { name: "Offers test" })).body;
@@ -834,6 +959,28 @@ test("Kompis-rabatt is earned by completed gift servings to other participants",
     assert.throws(() => checkoutSettings({ friendGiftThreshold: value }));
   for (const value of [-1, 91, "10"])
     assert.throws(() => checkoutSettings({ friendDiscountPercent: value }));
+});
+
+test("admin promotion stacks after participant and system discount, before fee and gift adjustment", () => {
+  const now = Date.parse("2026-12-01T16:50:00Z"), customer = { id: "buyer", uid: 1 };
+  const beer = { id: "beer", base_price: 100, current_price: 100, other_price_adjustment: 5,
+    promotion: { id: "admin-promo", endsAt: new Date(now + 60000).toISOString(), remainingPurchases: null, percent: 20 } };
+  const exchange = { customers: [customer], beers: [beer], kioskToken: "simulation", transactions: [],
+    checkoutSettings: { fixedFee: 3, randomEnabled: true, graceMinutes: 0, minimumPurchases: 0,
+      randomChancePercent: 100, randomRules: [{ id: "test", name: "Tilfeldig rabatt", percent: -10 }] },
+    superOffer: { id: "system-offer", beerId: beer.id, buyerUids: [] },
+  };
+  const quote = checkoutQuote(exchange, customer, beer, 2, 500, now, { isGift: true });
+  assert.equal(quote.superOfferApplied, true);
+  assert.deepEqual(quote.adjustments, [{ name: "Tilfeldig rabatt", percent: -10 }]);
+  assert.equal(quote.adjustedSubtotal, 90);
+  assert.equal(quote.promotionDiscount, 18);
+  assert.equal(quote.commissionFee, 3);
+  assert.equal(quote.recipientAdjustment, 10);
+  assert.equal(quote.total, 85);
+  assert.equal(checkoutQuote(exchange, customer, beer, 2, 500, now + 60000).promotionDiscount, 0);
+  assert.equal(checkoutQuote(exchange, customer, { ...beer, current_price: -100 }, 2, 500, now).promotionDiscount, 0);
+  assert.equal(checkoutQuote(exchange, customer, { ...beer, fixed_price: true }, 2, 500, now).promotionDiscount, 0);
 });
 
 test("superoffers restore the latest underlying price and enforce excluded beers", () => {

@@ -10,7 +10,7 @@ type Rule = { field: string; operator: string; value: string; amount: number };
 type RandomRule = { id: string; name: string; percent: number };
 type Configuration = Record<string, unknown>;
 type Event = {
-  name: string; adminUids: number[]; maxUnitsPerPurchase?: number;
+  name: string; status?: string; adminUids: number[]; maxUnitsPerPurchase?: number;
   marketSettings?: Configuration; checkoutSettings?: Configuration;
   pricingSettings?: Configuration; offerSettings?: Configuration;
   marketEvent?: { type: string; percent?: number } | null;
@@ -19,8 +19,9 @@ type Event = {
 };
 type Person = { uid: number; name: string };
 type Participant = { id: string; name: string; uid?: number | null };
-type Beer = { id: string; name: string; fixed_price?: boolean };
-type SectionKey = 'exchange' | 'market' | 'offer' | 'pricing' | 'checkout' | 'members';
+type Promotion = { id: string; percent: number; endsAt: string | null; remainingPurchases: number | null };
+type Beer = { id: string; name: string; active?: boolean; fixed_price?: boolean; promotion?: Promotion | null };
+type SectionKey = 'exchange' | 'market' | 'offer' | 'promotion' | 'pricing' | 'checkout' | 'members';
 type NumberSpec = readonly [key: string, label: string, min: number, max: number, integer?: boolean];
 type Setter = (key: string, value: unknown) => void;
 type Configure = (draft: Configuration, set: Setter, busy: boolean) => ReactNode;
@@ -30,6 +31,7 @@ const sections: { key: SectionKey; title: string }[] = [
   { key: 'exchange', title: 'Børs og kiosk' },
   { key: 'market', title: 'Markedshendelser' },
   { key: 'offer', title: 'Supertilbud' },
+  { key: 'promotion', title: 'Rabatt per drikke' },
   { key: 'pricing', title: 'Pris og tapsvern' },
   { key: 'checkout', title: 'Kurtasje og rabatter' },
   { key: 'members', title: 'Brukere og roller' },
@@ -169,6 +171,59 @@ function normalizeRules(draft: Configuration) {
   return { commissionRules, randomRules, ...numbers(draft, friendFields) };
 }
 
+function BeerPromotions({ base, beers, live, busy, run }: { base: string; beers: Beer[]; live: boolean; busy: boolean; run: Action }) {
+  const [beerId, setBeerId] = useState('');
+  const [percent, setPercent] = useState('15');
+  const [mode, setMode] = useState<'time' | 'purchases'>('time');
+  const [minutes, setMinutes] = useState('15');
+  const [purchases, setPurchases] = useState('5');
+  const [now, setNow] = useState(Date.now);
+  const hasTimedOffer = beers.some(beer => Boolean(beer.promotion?.endsAt));
+  useEffect(() => {
+    if (!hasTimedOffer) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasTimedOffer]);
+  const isRunning = (promotion: Promotion) => promotion.endsAt != null && Date.parse(promotion.endsAt) > now
+    || promotion.remainingPurchases != null && promotion.remainingPurchases > 0;
+  const running = beers.flatMap(beer => beer.promotion && isRunning(beer.promotion) ? [{ beer, promotion: beer.promotion }] : []);
+  const eligible = beers.filter(beer => beer.active !== false && !beer.fixed_price && !running.some(row => row.beer.id === beer.id));
+  const selected = eligible.find(beer => beer.id === beerId);
+  const url = (id: string) => base + '/beers/' + encodeURIComponent(id) + '/promotion';
+  const remaining = (promotion: Promotion) => {
+    if (promotion.remainingPurchases != null) return promotion.remainingPurchases + ' kjøp igjen';
+    const seconds = Math.max(0, Math.ceil((Date.parse(promotion.endsAt ?? '') - now) / 1000));
+    return 'Tid igjen: ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  };
+
+  return <Card style={styles.group}>
+    <T size={18} weight={700}>Rabatt per drikke</T>
+    <T muted>Sett en midlertidig rabatt på én drikke. Den kan vare et bestemt antall minutter eller gjelde de neste fullførte kjøpene av drikken. Låste priser er unntatt.</T>
+    {running.length > 0 ? <T weight={700}>Aktive rabatter</T> : <T muted>Ingen aktive rabatter.</T>}
+    {running.map(({ beer, promotion }) => <View key={promotion.id} style={styles.rule}>
+      <T weight={700}>{beer.name} · −{promotion.percent.toLocaleString('nb-NO')} %</T>
+      <T muted>{remaining(promotion)}</T>
+      <Button title="Stopp rabatt" variant="secondary" small disabled={busy} onPress={() => void run(() => appApi.delete(url(beer.id)), 'Rabatten er stoppet.')} />
+    </View>)}
+    {!live ? <T muted>Børsen må være åpen for å starte en rabatt.</T> : eligible.length === 0 ? <T muted>Ingen aktive drikker med bevegelig pris er tilgjengelige for ny rabatt.</T> : <>
+      <Options title="Velg drikke" value={beerId} choices={eligible.map(beer => [beer.id, beer.name])} onPick={setBeerId} />
+      <Field label="Rabatt (%)" value={percent} onChangeText={setPercent} editable={!busy} keyboardType="numbers-and-punctuation" />
+      <Options title="Rabatten gjelder" value={mode} choices={[[ 'time', 'Tid' ], [ 'purchases', 'Antall kjøp' ]]} onPick={v => setMode(v === 'purchases' ? 'purchases' : 'time')} />
+      {mode === 'time' ? <Field label="Varighet (minutter)" value={minutes} onChangeText={setMinutes} editable={!busy} keyboardType="number-pad" />
+        : <Field label="Antall fullførte kjøp" hint="Ett kjøp bruker én plass, uansett antall serveringer." value={purchases} onChangeText={setPurchases} editable={!busy} keyboardType="number-pad" />}
+      <Button title="Start rabatt nå" busy={busy} disabled={!selected} onPress={() => {
+        if (!selected) return;
+        void run(() => appApi.post(url(selected.id), {
+          percent: parseNumber(percent, ['percent', 'Rabatt', 1, 90]),
+          ...(mode === 'time'
+            ? { durationMinutes: parseNumber(minutes, ['durationMinutes', 'Varighet', 1, 1440, true]) }
+            : { purchaseCount: parseNumber(purchases, ['purchaseCount', 'Antall kjøp', 1, 1000, true]) }),
+        }), 'Rabatten er aktiv.');
+      }} />
+    </>}
+  </Card>;
+}
+
 type Confirmation = { title: string; text: string; action: () => Promise<unknown>; success?: string; onSuccess?: () => void };
 export function OlborsAdminControls({ exchangeId, event, beers, customers, onRefresh, onDeleted }: {
   exchangeId: string; event: Event; beers: Beer[]; customers: Participant[]; onRefresh: () => void; onDeleted?: () => void;
@@ -239,6 +294,8 @@ export function OlborsAdminControls({ exchangeId, event, beers, customers, onRef
         onSuccess: onDeleted,
       })} /> : null}
     </Card> : null}
+
+    {section === 'promotion' ? <BeerPromotions base={base} beers={beers} live={event.status === 'live'} busy={busy} run={run} /> : null}
 
     {section === 'pricing' && event.pricingSettings ? <ConfigForm key={'pricing:' + JSON.stringify(event.pricingSettings)}
       title="Prisalgoritme og tapsvern" value={event.pricingSettings} fields={prices} busy={busy} run={run} save={pricingSettings => put({ pricingSettings })}

@@ -81,6 +81,13 @@ function giftedServings(exchange, buyerId) {
     return sum + Number(tx.qty);
   }, 0);
 }
+export function activeBeerPromotion(beer, now = Date.now()) {
+  const promotion = beer.promotion;
+  if (!promotion || beer.fixed_price || beer.active === false) return null;
+  if (promotion.endsAt !== null && !(Date.parse(promotion.endsAt) > now)) return null;
+  if (promotion.remainingPurchases !== null && !(promotion.remainingPurchases > 0)) return null;
+  return promotion;
+}
 export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), { isGift = false } = {}) {
   if (beer.fixed_price) {
     const unitPrice = beer.base_price;
@@ -88,7 +95,7 @@ export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), 
     const recipientAdjustment = recipientPrice(beer, qty, subtotal, isGift);
     return { unitPrice, subtotal, commissionFee: 0, adjustments: [], adjustmentPercent: 0,
       adjustedSubtotal: subtotal, recipientAdjustment, total: cents(subtotal + recipientAdjustment),
-      superOfferApplied: false, superOfferId: null };
+      superOfferApplied: false, superOfferId: null, promotionId: null, promotionPercent: null, promotionDiscount: 0 };
   }
   const config = checkoutSettings(d.checkoutSettings);
   let fee = config.fixedFee;
@@ -134,8 +141,13 @@ export function checkoutQuote(d, customer, beer, qty, volume, now = Date.now(), 
   const subtotal = cents(unitPrice * qty * volume / 1000);
   const percent = Math.max(-90, Math.min(100, adjustments.reduce((sum, r) => sum + r.percent, 0)));
   const adjustedSubtotal = cents(subtotal * (1 + percent / 100));
-  const totalBeforeAdjustment = cents(adjustedSubtotal + fee);
+  const promotion = activeBeerPromotion(beer, now);
+  // The checkout promotion can stack with participant adjustments and system
+  // offers. It never makes a negative legacy sale price more negative.
+  const promotionDiscount = promotion ? cents(Math.max(0, adjustedSubtotal) * promotion.percent / 100) : 0;
+  const totalBeforeAdjustment = cents(adjustedSubtotal - promotionDiscount + fee);
   const recipientAdjustment = recipientPrice(beer, qty, totalBeforeAdjustment, isGift);
   return { unitPrice, subtotal, commissionFee: cents(fee), adjustments, adjustmentPercent: percent, adjustedSubtotal,
-    recipientAdjustment, total: cents(totalBeforeAdjustment + recipientAdjustment), superOfferApplied, superOfferId: superOfferApplied ? offer.id : null };
+    recipientAdjustment, total: cents(totalBeforeAdjustment + recipientAdjustment), superOfferApplied, superOfferId: superOfferApplied ? offer.id : null,
+    promotionId: promotion?.id ?? null, promotionPercent: promotion?.percent ?? null, promotionDiscount };
 }

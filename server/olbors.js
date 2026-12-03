@@ -5,7 +5,7 @@ import path from "node:path";
 import { recalculate, commission, pricingSettings, houseMetrics, marketHouseMetrics, referenceCost, quoteNeedsProtection, emergencyPrices, protectionActive } from "./olbors-pricing.js";
 import { beerAnalytics, beerPopularity, customerAnalytics, exchangeSummary, payerId } from "./olbors-analytics.js";
 import { marketSettings, marketClockDue, advanceMarketClock, startMarketEvent, endMarketEvent, normalPrices, applyMarketPrices, logPrices } from "./olbors-market.js";
-import { checkoutSettings, missingProfileFields, checkoutQuote, checkoutHash } from "./olbors-checkout.js";
+import { checkoutSettings, missingProfileFields, checkoutQuote, checkoutHash, activeBeerPromotion } from "./olbors-checkout.js";
 import { offerSettings, offerClockDue, advanceOfferClock, startSuperOffer, endSuperOffer } from "./olbors-offers.js";
 import { PROFILE_FIELD_KEYS, ProfileError, cleanProfileField, cleanProfileFields, olborsFieldsFrom, profileFieldUpdate } from "./profileFields.js";
 import { kioskRecords } from "./olbors-kiosk.js";
@@ -72,6 +72,25 @@ function publicReceipt(receipt) {
 const beerCheckoutHash = (beer) => checkoutHash([
   Boolean(beer.fixed_price), beer.base_price, Boolean(beer.allow_buy_for_others), beer.other_price_adjustment ?? 0,
 ]);
+
+function publicBeer(beer, now, exposed = true) {
+  const { promotion: stored, promotion_revision, ...current } = beer;
+  const promotion = exposed ? activeBeerPromotion(beer, now) : null;
+  return promotion ? { ...current, promotion } : current;
+}
+
+function promotionTerms(body) {
+  const { percent, durationMinutes, purchaseCount } = body ?? {};
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 1 || percent > 90)
+    fail(400, "Rabatten må være mellom 1 og 90 prosent.");
+  const timed = durationMinutes !== undefined, counted = purchaseCount !== undefined;
+  if (timed === counted) fail(400, "Velg enten antall minutter eller antall kjøp.");
+  if (timed && (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440))
+    fail(400, "Varigheten må være mellom 1 og 1440 hele minutter.");
+  if (counted && (!Number.isInteger(purchaseCount) || purchaseCount < 1 || purchaseCount > 1000))
+    fail(400, "Antall kjøp må være et heltall mellom 1 og 1000.");
+  return { percent, durationMinutes, purchaseCount };
+}
 
 export async function ensureOlborsIndexes(db) {
   await db.collection(EXCHANGES).createIndex({ id: 1 }, { unique: true });
@@ -170,6 +189,12 @@ export async function tickOlborsMarkets({ getDatabase, now = Date.now(), random 
   for (const candidate of await db.collection(EXCHANGES).find({ status: "live" }).toArray()) {
     if (marketClockDue(candidate, now)) await mutateExchange(db, candidate.id, (d) => advanceMarketClock(d, now, random));
     if (offerClockDue(candidate, now)) await mutateExchange(db, candidate.id, (d) => advanceOfferClock(d, now, random));
+    if (candidate.beers.some((beer) => beer.promotion && !activeBeerPromotion(beer, now)))
+      await mutateExchange(db, candidate.id, (d) => {
+        for (const beer of d.beers) {
+          if (beer.promotion && !activeBeerPromotion(beer, now)) delete beer.promotion;
+        }
+      });
     const d = await db.collection(EXCHANGES).findOne({ id: candidate.id });
     if (!d || d.status !== "live") continue;
     const inserted = await db.collection(PRICE_TICKS).updateOne({ event_id: d.id, sample_bucket: Math.floor(now / 30000) }, { $setOnInsert: { updated_at: new Date(now).toISOString(), version: d.version, prices: d.beers.map((b) => ({ id: b.id, price: b.current_price })) } }, { upsert: true });
@@ -193,7 +218,8 @@ export function startOlborsMarketWorker({ getDatabase }) {
 async function snapshot(d, user, kiosk = false, db) {
   const uids = d.customers.filter((c) => c.uid != null && !c.merged_into).map((c) => c.uid);
   const avatars = new Map((await db.collection("users").find({ uid: { $in: uids } }).project({ uid: 1, avatarUpdatedAt: 1 }).toArray()).map((u) => [u.uid, u.avatarUpdatedAt ?? 0]));
-  const boundary = new Date(Date.now() - 3600000).toISOString();
+  const now = Date.now();
+  const boundary = new Date(now - 3600000).toISOString();
   const [lastTick, hourTick] = await Promise.all([
     db.collection(PRICE_TICKS).findOne({ event_id: d.id }, { sort: { updated_at: -1 } }),
     db.collection(PRICE_TICKS).findOne({ event_id: d.id, updated_at: { $lte: boundary } }, { sort: { updated_at: -1 } }),
@@ -202,12 +228,12 @@ async function snapshot(d, user, kiosk = false, db) {
     const h = d.priceUpdates.filter(
       (p) =>
         p.event_beer_id === b.id &&
-        Date.parse(p.updated_at) >= Date.now() - 3600000,
+        Date.parse(p.updated_at) >= now - 3600000,
     );
     const before = d.priceUpdates.filter((p) => p.event_beer_id === b.id && p.updated_at <= boundary).at(-1);
     const anchor = before && (!hourTick || before.updated_at >= hourTick.updated_at) ? before.new_price : hourTick?.prices.find((p) => p.id === b.id)?.price;
     return {
-      ...b,
+      ...publicBeer(b, now, d.status === "live"),
       last_hours_change: b.current_price - (anchor ?? h[0]?.old_price ?? b.current_price),
     };
   });
@@ -472,7 +498,11 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       if (req.body.status !== undefined) {
         if (!["draft", "live", "closed"].includes(req.body.status))
           fail(400, "Ugyldig status.");
-        if (req.body.status !== "live") { endSuperOffer(d, Date.now(), "exchange-closed"); endMarketEvent(d, Date.now(), "exchange-closed"); }
+        if (req.body.status !== "live") {
+          endSuperOffer(d, Date.now(), "exchange-closed");
+          endMarketEvent(d, Date.now(), "exchange-closed");
+          for (const beer of d.beers) delete beer.promotion;
+        }
         d.status = req.body.status;
         if (d.status === "live") { d.starts_at ??= new Date().toISOString(); d.ends_at = null; logPrices(d, d.beers, Date.now(), "exchange-open"); }
         if (d.status === "closed") { d.ends_at = new Date().toISOString(); logPrices(d, d.beers, Date.now(), "exchange-closed"); }
@@ -689,6 +719,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       if (b) {
         Object.assign(b, updated);
         if (req.body.cost_price === null) delete b.cost_price;
+        if (b.fixed_price || !b.active) delete b.promotion;
       } else d.beers.push(updated);
       if (fixed && d.superOffer?.beerId === updated.id) endSuperOffer(d, Date.now(), "fixed-price");
       if (d.marketEvent || d.superOffer?.beerId === updated.id) {
@@ -697,10 +728,38 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       }
       applyMarketPrices(d, normalPrices(d));
       logPrices(d, beforePrices, Date.now(), "beer-edit");
-      return d.beers.find((beer) => beer.id === updated.id);
+      return publicBeer(d.beers.find((beer) => beer.id === updated.id), Date.now(), d.status === "live");
     });
   route("post", "/:id/beers", saveBeer);
   route("put", "/:id/beers/:beerId", saveBeer);
+  route("post", "/:id/beers/:beerId/promotion", (req, db) => mutateExchange(db, req.params.id, (d) => {
+    if (!isAdmin(d, req.currentUser)) fail(403, "Kun administrator.");
+    if (d.status !== "live") fail(409, "Børsen må være åpen for å starte tilbud.");
+    const beer = d.beers.find((b) => b.id === req.params.beerId);
+    if (!beer) fail(404, "Ølet finnes ikke.");
+    if (!beer.active || beer.fixed_price) fail(409, "Tilbud krever en aktiv vare uten fast pris.");
+    const now = Date.now();
+    if (activeBeerPromotion(beer, now)) fail(409, "Stopp det aktive tilbudet før du starter et nytt.");
+    const { percent, durationMinutes, purchaseCount } = promotionTerms(req.body);
+    const promotion = {
+      id: randomUUID(),
+      percent,
+      endsAt: durationMinutes === undefined ? null : new Date(now + durationMinutes * 60000).toISOString(),
+      remainingPurchases: purchaseCount ?? null,
+    };
+    beer.promotion = promotion;
+    // Keep this after expiry/stop so earlier, undiscounted quotes cannot
+    // silently become usable again if the whole promotion has passed.
+    beer.promotion_revision = promotion.id;
+    return { promotion };
+  }));
+  route("delete", "/:id/beers/:beerId/promotion", (req, db) => mutateExchange(db, req.params.id, (d) => {
+    if (!isAdmin(d, req.currentUser)) fail(403, "Kun administrator.");
+    const beer = d.beers.find((b) => b.id === req.params.beerId);
+    if (!beer) fail(404, "Ølet finnes ikke.");
+    delete beer.promotion;
+    return { promotion: null };
+  }));
   route("get", "/:id/beers/:beerId/history", async (req, db) => {
     const d = await db.collection(EXCHANGES).findOne({ id: req.params.id });
     if (!d) fail(404, "Børsen finnes ikke.");
@@ -736,10 +795,13 @@ export function registerOlborsRoutes(router, { getDatabase }) {
     const qty = number(req.body.qty, 1, d.maxUnitsPerPurchase ?? 1), volume = number(req.body.volume_ml, 1, 10000);
     if (!b || !Number.isInteger(qty) || !b.volumes.some((v) => v.volume_ml === volume)) fail(400, "Ugyldig kjøp.");
     const recipient = purchaseRecipient(d, c, b, req.body.recipientId);
-    const quote = checkoutQuote(d, c, b, qty, volume, Date.now(), { isGift: recipient.id !== c.id });
+    const now = Date.now(), promotion = activeBeerPromotion(b, now);
+    const quote = checkoutQuote(d, c, b, qty, volume, now, { isGift: recipient.id !== c.id });
+    const validUntil = Math.min(now + 120000, promotion?.endsAt ? Date.parse(promotion.endsAt) : Infinity);
     const stored = { ...quote, id: randomUUID(), eventId: d.id, uid: req.currentUser.uid, beerId: b.id, qty, volume, expectedPrice: b.current_price,
       recipientId: recipient.id, beerCheckoutHash: beerCheckoutHash(b), configHash: checkoutHash(checkoutSettings(d.checkoutSettings)),
-      profileHash: checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")), expiresAt: new Date(Date.now() + 120000) };
+      profileHash: checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")), promotionRevision: b.promotion_revision ?? null,
+      expiresAt: new Date(validUntil) };
     await db.collection("olbors_quotes").insertOne(stored);
     return { ...quote, id: stored.id, recipientId: recipient.id, expectedPrice: b.current_price, expiresAt: stored.expiresAt };
   });
@@ -799,17 +861,19 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         fail(409, "Prisen har endret seg. Kontroller ny pris og prøv igjen.");
       const recipient = purchaseRecipient(d, c, b, req.body.recipientId);
       const isGift = recipient.id !== c.id;
-      // A gift is accepted only against a quote explicitly bound
+      const now = Date.now(), promotion = activeBeerPromotion(b, now);
+      // A gift or a promotion is accepted only against a quote explicitly bound
       // to the actor, recipient, and exact product/price configuration.
-      if ((isGift && !req.body.quoteId) || (req.body.quoteId && (
-        !quote || quote.expiresAt.getTime() <= Date.now() || quote.beerId !== b.id ||
+      if (((isGift || promotion) && !req.body.quoteId) || (req.body.quoteId && (
+        !quote || quote.expiresAt.getTime() <= now || quote.beerId !== b.id ||
+        (quote.promotionId ?? null) !== (promotion?.id ?? null) || (quote.promotionRevision ?? null) !== (b.promotion_revision ?? null) ||
         d.transactions.some((tx) => tx.checkout_quote_id === quote.id) ||
         quote.qty !== qty || quote.volume !== volume || quote.expectedPrice !== b.current_price ||
         quote.recipientId !== recipient.id || quote.beerCheckoutHash !== beerCheckoutHash(b) ||
         quote.configHash !== checkoutHash(config) || quote.profileHash !== checkoutHash(PROFILE_FIELDS.map((field) => c[field] ?? "")) ||
         (quote.superOfferApplied && (d.superOffer?.id !== quote.superOfferId || d.superOffer.buyerUids.includes(c.uid)))
       ))) fail(409, "Pristilbudet har endret seg. Kontroller ny total og bekreft på nytt.");
-      const cart = quote ?? checkoutQuote(d, c, b, qty, volume), total = cart.total;
+      const cart = quote ?? checkoutQuote(d, c, b, qty, volume, now), total = cart.total;
       const settings = pricingSettings(d.pricingSettings),
         metrics = marketHouseMetrics(d.beers, d.transactions),
         cost = referenceCost(b) * volume / 1000 * qty;
@@ -817,7 +881,9 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         const previous = d.beers.map((beer) => ({ ...beer }));
         const protectedPrices = emergencyPrices(normalPrices(d), settings);
         if (!d.marketEvent && !d.superOffer && protectedPrices.every((price, index) => price.current_price === d.beers[index].current_price))
-          fail(409, "Tapsvernet stopper dette kjøpet. Administrator må justere innkjøpspris eller makspris.");
+          fail(409, promotion
+            ? "Tapsvernet stopper dette kjøpet. Administrator må justere eller stoppe tilbudet."
+            : "Tapsvernet stopper dette kjøpet. Administrator må justere innkjøpspris eller makspris.");
         endSuperOffer(d, Date.now(), "house-protection");
         endMarketEvent(d, Date.now(), "house-protection");
         d.beers = protectedPrices;
@@ -846,11 +912,16 @@ export function registerOlborsRoutes(router, { getDatabase }) {
         adjustment_percent: cart.adjustmentPercent,
         subtotal: cart.subtotal,
         super_offer_id: cart.superOfferId,
+        ...(cart.promotionId ? { promotion_id: cart.promotionId, promotion_percent: cart.promotionPercent, promotion_discount: cart.promotionDiscount } : {}),
         cost_price_per_liter: referenceCost(b),
         cost_is_estimate: b.cost_price == null,
         created_at: new Date().toISOString(),
       };
       if (v.stock != null) v.stock -= qty;
+      if (promotion?.id === cart.promotionId && promotion?.remainingPurchases != null) {
+        promotion.remainingPurchases--;
+        if (!promotion.remainingPurchases) delete b.promotion;
+      }
       const beforePrices = d.beers.map((beer) => ({ ...beer }));
       d.transactions.push(t);
       if (cart.superOfferApplied && d.superOffer?.id === cart.superOfferId) {

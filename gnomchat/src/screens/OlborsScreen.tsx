@@ -27,12 +27,13 @@ import { OlborsAdminControls } from './OlborsAdminControls';
 // Ølbørs: the beer stock exchange (docs/olbors.md). Prices move with demand; the
 // server computes every quote and receipt; controls never recompute prices locally.
 
+type Promotion = { id: string; percent: number; endsAt: string | null; remainingPurchases: number | null };
 type Volume = { volume_ml: number; stock?: number };
 type Beer = {
   id: string; name: string; brewery: string; style: string; description: string; image_url: string; abv: number; ibu: number;
   position: number; active: boolean; base_price: number; min_price: number; max_price: number; current_price: number; normal_price?: number;
   volumes: Volume[]; last_hours_change?: number;
-  fixed_price?: boolean; allow_buy_for_others?: boolean; other_price_adjustment?: number;
+  fixed_price?: boolean; allow_buy_for_others?: boolean; other_price_adjustment?: number; promotion?: Promotion | null;
 };
 type Customer = { id: string; uid?: number; avatarUpdatedAt?: number; name: string; liters: number; spend: number; bac: number; drinks?: number; alcoholUnits?: number; missingProfileFields?: string[]; peakBac?: number | null;
   bacDetails?: { available: boolean; breakdown: { beerId: string; name: string; qty: number; volume_ml: number; abv: number; grams: number }[] };
@@ -46,7 +47,7 @@ type SummaryBeer = { id: string; name: string; quantity: number; liters: number;
 type SummaryTrade = { beerId: string; beer: string; customerId: string; customer: string; pricePerLiter: number };
 type SummaryTotals = { transactions: number; quantity: number; liters: number; spend: number; variety: number; averagePrice: number | null; beers: SummaryBeer[]; bestTrade: SummaryTrade | null };
 type ClosedSummary = SummaryTotals & { participants: number; buyers: number; favorite: SummaryBeer | null; explorer: { name: string; variety: number } | null; personal: SummaryTotals | null };
-type Quote = { id: string; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; total: number; superOfferApplied: boolean; recipientId?: string | null; recipientAdjustment?: number; adjustedSubtotal?: number };
+type Quote = { id: string; promotionId?: string | null; promotionPercent?: number | null; promotionDiscount?: number; expectedPrice: number; expiresAt: string; unitPrice: number; subtotal: number; commissionFee: number; adjustments: { name: string; percent: number }[]; total: number; superOfferApplied: boolean; recipientId?: string | null; recipientAdjustment?: number; adjustedSubtotal?: number };
 
 type PricePoint = { updated_at: string; new_price: number; old_price: number };
 type BeerTrade = { id: string; customer: string; pricePerLiter: number | null; qty: number; volume_ml: number; total: number; timestamp: string; buyer_name?: string | null };
@@ -133,6 +134,7 @@ function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; on
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <T weight={800} size={14} numberOfLines={2}>{beer.name}</T>
         <T size={11} muted numberOfLines={1}>{[beer.brewery, beer.style, `${beer.abv} %`].filter(Boolean).join(' · ')}</T>
+        {beer.promotion ? <T size={11} weight={800} color={tokens.accent}>Tilbud −{beer.promotion.percent.toLocaleString('nb-NO')} %</T> : null}
         {availability ? <T size={11} color={tokens.error}>{availability}</T> : null}
       </View>
       <View style={styles.beerPrice}>
@@ -274,7 +276,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const recipientKey = recipient?.id ?? null;
   const saleOpen = snapshot.event.status === 'live' && beer.active;
   const canQuote = mode === 'checkout' && saleOpen && !!own && !missing && !!currentVolume && qty <= remaining && (!isGift || !!recipient);
-  const quoteKey = JSON.stringify([exchangeId, beer.id, beer.current_price, beer.base_price, beer.fixed_price, beer.allow_buy_for_others, beer.other_price_adjustment, qty, volume, recipientKey, snapshot.event.checkoutRevision, snapshot.event.superOffer?.id, nonce]);
+  const quoteKey = JSON.stringify([exchangeId, beer.id, beer.current_price, beer.base_price, beer.fixed_price, beer.allow_buy_for_others, beer.other_price_adjustment, beer.promotion?.id, qty, volume, recipientKey, snapshot.event.checkoutRevision, snapshot.event.superOffer?.id, nonce]);
   const quote = canQuote && quoted?.key === quoteKey ? quoted.quote : null;
 
   useEffect(() => {
@@ -319,6 +321,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
           {beer.image_url ? <Image accessibilityLabel={beer.name} source={{ uri: media(beer.image_url) }} style={styles.detailImage} contentFit="contain" cachePolicy="memory-disk" /> : null}
           <T weight={800} size={24}>{money(beer.current_price)} {currency}/L</T>
           <T size={13} muted>{[beer.brewery, beer.style, `${beer.abv} %`].filter(Boolean).join(' · ')}</T>
+          {beer.promotion ? <T weight={700} color={tokens.accent}>Tilbud −{beer.promotion.percent.toLocaleString('nb-NO')} %{beer.promotion.remainingPurchases != null ? ' · ' + beer.promotion.remainingPurchases + ' kjøp igjen' : ''}</T> : null}
           {beer.description ? <T>{beer.description}</T> : null}
           {beer.volumes.length ? <T size={13} muted>Serveringer: {beer.volumes.map(({ volume_ml }) => `${volume_ml} ml`).join(' · ')}</T> : null}
           <PriceHistory exchangeId={exchangeId} beer={beer} version={snapshot.event.version} currency={currency} />
@@ -399,6 +402,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
               {quote.commissionFee !== 0 ? <View style={styles.line}><T>Kurtasje</T><T weight={700}>{money(quote.commissionFee)} {currency}</T></View> : null}
               {quote.adjustments.map((adjustment, index) => <View key={index} style={styles.line}><T style={{ flex: 1 }}>{adjustment.name}</T><T color={adjustment.percent < 0 ? tokens.success : tokens.error}>{adjustment.percent > 0 ? '+' : ''}{money(adjustment.percent)} %</T></View>)}
               {quote.adjustments.length > 0 && quote.adjustedSubtotal != null ? <View style={styles.line}><T size={13} muted>Varepris etter påslag og rabatter</T><T weight={700}>{money(quote.adjustedSubtotal)} {currency}</T></View> : null}
+              {(quote.promotionDiscount ?? 0) > 0 ? <View style={styles.line}><T style={{ flex: 1 }} color={tokens.success}>Øltilbud (−{quote.promotionPercent} %)</T><T color={tokens.success}>−{money(quote.promotionDiscount ?? 0)} {currency}</T></View> : null}
               {quote.recipientAdjustment ? <View style={styles.line}><T style={{ flex: 1 }}>Prisjustering ved gavekjøp</T><T>{quote.recipientAdjustment > 0 ? '+' : ''}{money(quote.recipientAdjustment)} {currency}</T></View> : null}
               <Divider />
               <View style={styles.line}><T weight={800}>Du betaler</T><T weight={800} size={18}>{money(quote.total)} {currency}</T></View>
