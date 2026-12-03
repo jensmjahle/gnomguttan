@@ -667,7 +667,7 @@ export function registerOlborsRoutes(router, { getDatabase }) {
       let b = req.params.beerId
         ? d.beers.find((b) => b.id === req.params.beerId)
         : null;
-      if (req.params.beerId && !b) fail(404, "Ølet finnes ikke.");
+      if (req.params.beerId && (!b || b.archived_at)) fail(404, "Ølet finnes ikke.");
       const beforePrices = d.beers.map((beer) => ({ ...beer }));
       const values = { ...b, current_price: b?.normal_price ?? b?.current_price, ...req.body };
       const n = String(values.name ?? "").trim();
@@ -732,6 +732,22 @@ export function registerOlborsRoutes(router, { getDatabase }) {
     });
   route("post", "/:id/beers", saveBeer);
   route("put", "/:id/beers/:beerId", saveBeer);
+  route("delete", "/:id/beers/:beerId", (req, db) => mutateExchange(db, req.params.id, (d) => {
+    if (!isAdmin(d, req.currentUser)) fail(403, "Kun administrator.");
+    const index = d.beers.findIndex((b) => b.id === req.params.beerId);
+    if (index < 0) fail(404, "Ølet finnes ikke.");
+    if (!d.beers[index].archived_at) {
+      const now = Date.now();
+      if (d.superOffer?.beerId === d.beers[index].id) endSuperOffer(d, now, "beer-deleted");
+      const beer = d.beers[index];
+      // Keep the product ID, receipt labels, cost and price history. Inactive
+      // products cannot be quoted or purchased, including with a saved quote.
+      beer.active = false;
+      beer.archived_at = new Date(now).toISOString();
+      delete beer.promotion;
+    }
+    return { deleted: true };
+  }));
   route("post", "/:id/beers/:beerId/promotion", (req, db) => mutateExchange(db, req.params.id, (d) => {
     if (!isAdmin(d, req.currentUser)) fail(403, "Kun administrator.");
     if (d.status !== "live") fail(409, "Børsen må være åpen for å starte tilbud.");

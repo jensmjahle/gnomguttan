@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,6 +16,7 @@ import { appApi, appUrl, errorText } from '@/services/appApi';
 import { useAuthStore } from '@/store/authStore';
 import { config } from '@/config';
 import { pickImage } from '@/utils/images';
+import { canShowOlborsGauge, isOlborsPrice, olborsServings } from '@/utils/olborsDisplay';
 import { CAN_OUTLINE, volumeIllustration } from '@/utils/olborsVolume.generated';
 import { formatGaugeBound, hourlyGaugeChange, PRICE_GAUGE_CENTER, PRICE_GAUGE_VIEWBOX, PRICE_GAUGE_ZONES, priceGaugeNeedle } from '@/utils/olborsPriceGauge.generated';
 import { Avatar } from '@/components/Avatar';
@@ -28,10 +29,10 @@ import { OlborsAdminControls } from './OlborsAdminControls';
 // server computes every quote and receipt; controls never recompute prices locally.
 
 type Promotion = { id: string; percent: number; endsAt: string | null; remainingPurchases: number | null };
-type Volume = { volume_ml: number; stock?: number };
+type Volume = { volume_ml: number; stock?: number | null };
 type Beer = {
   id: string; name: string; brewery: string; style: string; description: string; image_url: string; abv: number; ibu: number;
-  position: number; active: boolean; base_price: number; min_price: number; max_price: number; current_price: number; normal_price?: number;
+  position: number; active: boolean; archived_at?: string; base_price: number; min_price: number; max_price: number; current_price: number; normal_price?: number;
   volumes: Volume[]; last_hours_change?: number;
   fixed_price?: boolean; allow_buy_for_others?: boolean; other_price_adjustment?: number; promotion?: Promotion | null;
 };
@@ -67,7 +68,8 @@ const mainTabs: { key: Tab; title: string; icon: IconName }[] = [
   { key: 'top', title: 'Topplister', icon: 'podium-outline' },
 ];
 
-const money = (n: number) => Number(n).toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: unknown) => typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '–';
+const hasStock = ({ stock }: Volume) => stock == null || stock > 0;
 const media = (url?: string) => (url ? (url.startsWith('http') ? url : `${config.appApiHost}${url}`) : undefined);
 const STATUS: Record<string, string> = { draft: 'Utkast', live: 'Åpen', closed: 'Stengt' };
 const newRequestId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -119,10 +121,11 @@ function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; on
   const { direction, label } = hourlyGaugeChange(beer.last_hours_change ?? 0);
   const changeColor = direction > 0 ? tokens.error : direction < 0 ? tokens.success : tokens.textMuted;
   const needle = priceGaugeNeedle(beer.current_price, beer.min_price, beer.max_price);
-  const soldOut = !beer.volumes.some((volume) => volume.stock == null || volume.stock > 0);
-  const availability = !beer.active ? 'Ikke tilgjengelig' : soldOut ? 'Utsolgt' : '';
+  const servings = olborsServings(beer.volumes);
+  const showGauge = !beer.fixed_price && canShowOlborsGauge(beer.current_price, beer.min_price, beer.max_price);
+  const availability = !beer.active ? 'Ikke tilgjengelig' : !servings.length ? 'Ingen servering registrert' : !servings.some(hasStock) ? 'Utsolgt' : '';
   const unit = currency === 'NOK' ? 'kr/l' : `${currency}/l`;
-  const priceDetails = beer.fixed_price ? 'Fast pris' : `Min ${formatGaugeBound(beer.min_price)}, maks ${formatGaugeBound(beer.max_price)}. ${label} siste time`;
+  const priceDetails = beer.fixed_price ? 'Fast pris' : showGauge ? `Min ${formatGaugeBound(beer.min_price)}, maks ${formatGaugeBound(beer.max_price)}. ${label} siste time` : 'Prisintervall ikke tilgjengelig';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${beer.name}, ${money(beer.current_price)} ${unit}. ${priceDetails}.${availability ? ` ${availability}.` : ''}`}
       accessibilityHint="Vis detaljer og kjøpsvalg" onPress={onPress}
@@ -142,7 +145,7 @@ function BeerRow({ beer, currency, onPress }: { beer: Beer; currency: string; on
         {beer.fixed_price ? <T size={10} muted>Fast pris</T>
           : <T size={10} color={changeColor}>{direction === 0 ? label : `${label} /t`}</T>}
       </View>
-      {!beer.fixed_price ? (
+      {showGauge ? (
         <View style={styles.beerGauge}>
           <Svg width={58} height={29} viewBox={PRICE_GAUGE_VIEWBOX}>
             {PRICE_GAUGE_ZONES.map(({ path, color }) => <Path key={color} d={path} stroke={color} strokeWidth={4} fill="none" />)}
@@ -196,7 +199,7 @@ function PriceHistory({ exchangeId, beer, version, currency }: { exchangeId: str
     const start = period === 'hour' ? end - 3_600_000 : period === 'threeHours' ? end - 10_800_000 : period === 'today' ? new Date(end).setHours(0, 0, 0, 0) : first.at - 1;
     const prior = series.filter((point) => point.at < start).pop();
     const startPrice = prior?.price ?? (Number.isFinite(first.old) ? first.old : first.price);
-    const selected = [{ at: start, price: startPrice }, ...series.filter((point) => point.at >= start), { at: end, price: beer.current_price }];
+    const selected = [{ at: start, price: startPrice }, ...series.filter((point) => point.at >= start), { at: end, price: isOlborsPrice(beer.current_price) ? beer.current_price : last.price }];
     const { low, high } = selected.reduce((bounds, { price }) => ({ low: Math.min(bounds.low, price), high: Math.max(bounds.high, price) }), { low: Infinity, high: -Infinity });
     const range = high - low;
     const step = Math.ceil(selected.length / Math.max(120, chartWidth));
@@ -254,7 +257,10 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const currency = snapshot.event.currency;
   const max = snapshot.event.maxUnitsPerPurchase ?? 1;
   const [mode, setMode] = useState<'checkout' | 'details'>(snapshot.event.status === 'live' && beer.active ? 'checkout' : 'details');
-  const [volume, setVolume] = useState(beer.volumes.find((entry) => entry.stock !== 0)?.volume_ml ?? beer.volumes[0]?.volume_ml ?? 0);
+  const servings = olborsServings(beer.volumes);
+  const [selectedVolume, setVolume] = useState(() => servings.find(hasStock)?.volume_ml ?? servings[0]?.volume_ml);
+  const volume = servings.some((entry) => entry.volume_ml === selectedVolume)
+    ? selectedVolume : servings.find(hasStock)?.volume_ml ?? servings[0]?.volume_ml;
   const [qty, setQty] = useState(1);
   const [buyForOthers, setBuyForOthers] = useState(false);
   const [recipientId, setRecipientId] = useState<string | null>(null);
@@ -266,8 +272,8 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
   const [error, setError] = useState('');
   const requestId = useRef<{ key: string; id: string } | null>(null);
   const inFlight = useRef(false);
-  const currentVolume = beer.volumes.find((entry) => entry.volume_ml === volume);
-  const remaining = Math.min(max, currentVolume?.stock ?? max);
+  const currentVolume = servings.find((entry) => entry.volume_ml === volume);
+  const remaining = currentVolume ? Math.min(max, currentVolume.stock ?? max) : 0;
   const own = snapshot.customers.find((customer) => customer.id === snapshot.myCustomerId);
   const missing = (own?.missingProfileFields?.length ?? 0) > 0;
   const recipients = snapshot.customers.filter((customer) => customer.id !== snapshot.myCustomerId);
@@ -323,18 +329,18 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
           <T size={13} muted>{[beer.brewery, beer.style, `${beer.abv} %`].filter(Boolean).join(' · ')}</T>
           {beer.promotion ? <T weight={700} color={tokens.accent}>Tilbud −{beer.promotion.percent.toLocaleString('nb-NO')} %{beer.promotion.remainingPurchases != null ? ' · ' + beer.promotion.remainingPurchases + ' kjøp igjen' : ''}</T> : null}
           {beer.description ? <T>{beer.description}</T> : null}
-          {beer.volumes.length ? <T size={13} muted>Serveringer: {beer.volumes.map(({ volume_ml }) => `${volume_ml} ml`).join(' · ')}</T> : null}
+          {servings.length ? <T size={13} muted>Serveringer: {servings.map(({ volume_ml }) => `${volume_ml} ml`).join(' · ')}</T> : null}
           <PriceHistory exchangeId={exchangeId} beer={beer} version={snapshot.event.version} currency={currency} />
           {snapshot.event.status === 'live' && beer.active ? <Button title="Tilbake til kjøp" icon="cart-outline" onPress={() => setMode('checkout')} /> : null}
         </>
       ) : (
         <>
           {beer.fixed_price ? <T size={13} muted>Fastpris · {money(beer.current_price)} {currency}/L</T> : null}
-          {beer.volumes.length === 1 ? (
-            <View style={styles.line}><T weight={600} muted>Servering</T><T weight={700}>{beer.volumes[0].volume_ml} ml{beer.volumes[0].stock === 0 ? ' · Utsolgt' : ''}</T></View>
+          {servings.length === 0 ? <T muted>Ingen servering er registrert for dette ølet.</T> : servings.length === 1 ? (
+            <View style={styles.line}><T weight={600} muted>Servering</T><T weight={700}>{servings[0].volume_ml} ml{servings[0].stock === 0 ? ' · Utsolgt' : ''}</T></View>
           ) : <>
           <T weight={600} muted>Volum</T>
-          <View style={styles.wrap}>{beer.volumes.map((v) => v.stock === 0 ? (
+          <View style={styles.wrap}>{servings.map((v) => v.stock === 0 ? (
             <T key={v.volume_ml} size={13} muted style={{ padding: 8 }}>{v.volume_ml} ml · Utsolgt</T>
           ) : (
             <Chip key={v.volume_ml} label={`${v.volume_ml} ml${v.stock != null ? ` · ${v.stock} igjen` : ''}`} selected={volume === v.volume_ml} onPress={() => { if (!busy) { setError(''); setVolume(v.volume_ml); setQty((n) => Math.max(1, Math.min(n, v.stock ?? max))); } }} />
@@ -394,7 +400,7 @@ function BuySheet({ exchangeId, beer, snapshot, onClose, onProfile }: { exchange
               ) : null}
             </>
           ) : null}
-          {!saleOpen ? <T size={13} muted>Kjøpet er ikke tilgjengelig lenger.</T> : remaining === 0 ? <T size={13} muted>Denne serveringen er utsolgt.</T> : qty > remaining ? <T size={13} muted>Bare {remaining} igjen. Velg et lavere antall.</T> : null}
+          {!saleOpen ? <T size={13} muted>Kjøpet er ikke tilgjengelig lenger.</T> : currentVolume && remaining === 0 ? <T size={13} muted>Denne serveringen er utsolgt.</T> : qty > remaining ? <T size={13} muted>Bare {remaining} igjen. Velg et lavere antall.</T> : null}
           {!own ? <T size={13} muted>Bli med på markedet for å handle.</T> : missing ? <Button title="Fullfør profilen din" icon="person-outline" variant="secondary" onPress={onProfile} /> : null}
           {quote ? (
             <Card>
@@ -422,12 +428,15 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
     fixed_price: beer?.fixed_price ?? false, allow_buy_for_others: beer?.allow_buy_for_others ?? false,
     other_price_adjustment: String(beer?.other_price_adjustment ?? 0),
     abv: String(beer?.abv ?? 4.5), base_price: String(beer?.base_price ?? 100), min_price: String(beer?.min_price ?? 50), max_price: String(beer?.max_price ?? 200),
-    volumes: (beer?.volumes ?? [{ volume_ml: 500 }]).map((v) => `${v.volume_ml}${v.stock != null ? `:${v.stock}` : ''}`).join(', '), active: beer?.active ?? true,
+    volumes: (beer ? olborsServings(beer.volumes) : [{ volume_ml: 500, stock: null }]).map((v) => `${v.volume_ml}${v.stock != null ? `:${v.stock}` : ''}`).join(', '), active: beer?.active ?? true,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleting = useRef(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
   const save = async () => {
+    if (busy || deleting.current) return;
     setBusy(true); setError('');
     try {
       const volumes = form.volumes.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
@@ -446,8 +455,31 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
       onClose();
     } catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
   };
+  const remove = async () => {
+    if (!beer || busy || deleting.current) return;
+    deleting.current = true;
+    setBusy(true); setError('');
+    try {
+      await appApi.delete(`/olbors/${exchangeId}/beers/${beer.id}`);
+      onClose();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      deleting.current = false;
+      setBusy(false);
+    }
+  };
+  if (beer && confirmDelete) return (
+    <Sheet visible title="Slett øl?" onClose={() => { if (!deleting.current) setConfirmDelete(false); }}>
+      <T weight={700}>{beer.name}</T>
+      <T>Ølet fjernes fra markedet og kan ikke kjøpes lenger. Tidligere kjøp og prishistorikk beholdes.</T>
+      <ErrorBox message={error} />
+      <Button title="Slett øl" icon="trash-outline" variant="danger" busy={busy} onPress={() => void remove()} />
+      <Button title="Avbryt" disabled={busy} variant="secondary" onPress={() => { setConfirmDelete(false); setError(''); }} />
+    </Sheet>
+  );
   return (
-    <Sheet visible onClose={onClose} title={beer ? `Rediger ${beer.name}` : 'Nytt øl'}>
+    <Sheet visible onClose={() => { if (!busy) onClose(); }} title={beer ? `Rediger ${beer.name}` : 'Nytt øl'}>
       <Field label="Navn" value={form.name} onChangeText={(name) => set({ name })} />
       <Field label="Bryggeri" value={form.brewery} onChangeText={(brewery) => set({ brewery })} />
       <Field label="Stil" value={form.style} onChangeText={(style) => set({ style })} />
@@ -472,6 +504,8 @@ function BeerEditor({ exchangeId, beer, onClose }: { exchangeId: string; beer: B
       <ToggleRow title="Aktiv" subtitle="Kan kjøpes" value={form.active} onChange={(active) => set({ active })} />
       <ErrorBox message={error} />
       <Button title="Lagre" busy={busy} disabled={!form.name.trim()} onPress={() => void save()} />
+      {beer ? <Button title="Slett øl" icon="trash-outline" variant="danger" disabled={busy}
+        onPress={() => { setError(''); setConfirmDelete(true); }} /> : null}
     </Sheet>
   );
 }
@@ -558,7 +592,7 @@ function ParticipantStats({ customer, currency }: { customer: Customer; currency
     <>
       <T weight={800} size={19}>{customer.name}</T>
       <Card style={{ gap: 9 }}>
-        <View style={styles.line}><T weight={700}>Registrert drikke</T><T weight={800} size={22}>{customer.liters.toLocaleString('nb-NO', { maximumFractionDigits: 2 })} L</T></View>
+        <View style={styles.line}><T weight={700}>Registrert drikke</T><T weight={800} size={22}>{typeof customer.liters === 'number' && Number.isFinite(customer.liters) ? customer.liters.toLocaleString('nb-NO', { maximumFractionDigits: 2 }) + ' L' : '–'}</T></View>
         {illustration.fills.length ? <>
           <View importantForAccessibility="no-hide-descendants" style={styles.profileCans}>
             {illustration.fills.map((fill, i) => <Svg key={i} width={26} height={32} viewBox="0 0 24 24">
@@ -582,7 +616,7 @@ function ParticipantStats({ customer, currency }: { customer: Customer; currency
         {customer.bacDetails?.available && customer.peakBac != null ? <T muted size={12}>Høyeste estimat: {money(customer.peakBac)} ‰</T> : null}
         <T muted size={12}>Grovt anslag fra registrerte kjøp, ikke en måling.</T>
       </Card>
-      {customer.bacDetails?.breakdown.length ? (
+      {customer.bacDetails?.breakdown?.length ? (
         <Card>
           <T weight={800}>Registrert alkohol</T>
           {customer.bacDetails.breakdown.map((entry) => (
@@ -647,7 +681,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
   }, [exchangeId]));
 
   // Live: the server says "change" after every committed write.
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!token) return;
     const source = new EventSource(appUrl(`/olbors/stream/${exchangeId}?token=${encodeURIComponent(token)}`), { pollingInterval: 0 });
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -655,7 +689,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
     source.addEventListener('ready' as never, refresh);
     source.addEventListener('change' as never, refresh);
     return () => { if (timer) clearTimeout(timer); source.removeAllEventListeners(); source.close(); };
-  }, [exchangeId, token]);
+  }, [exchangeId, token]));
 
   const ranked = useMemo(() => {
     const metric = (customer: Customer) => ranking === 'bac' && customer.bacDetails?.available === false ? null : customer[ranking] ?? 0;
@@ -669,7 +703,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
   }, [data?.customers, ranking]);
   const mine = data?.customers.find((customer) => customer.id === data.myCustomerId);
   const selectedMember = data?.customers.find((customer) => customer.id === memberId);
-  const beers = [...(data?.beers ?? [])].sort((a, b) => a.position - b.position);
+  const beers = (data?.beers ?? []).filter((beer) => !beer.archived_at).sort((a, b) => a.position - b.position);
   const members = [...(data?.customers ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'nb-NO')).filter(({ name }) => name.toLocaleLowerCase('nb-NO').includes(memberSearch.trim().toLocaleLowerCase('nb-NO')));
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -702,7 +736,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
         <>
           {!live ? <T muted>{data.event.status === 'draft' ? 'Børsen er ikke åpnet ennå.' : 'Børsen er stengt.'}</T> : null}
           <View style={styles.line}><T weight={800} size={22}>Marked</T><T size={12} muted>{beers.filter(({ active }) => active).length} varer</T></View>
-          {data.summary && <EventResults summary={data.summary} currency={data.event.currency} onBeer={(id) => setBuying(beers.find((beer) => beer.id === id) ?? null)} onHistory={() => goTo('history')} />}
+          {data.summary && <EventResults summary={data.summary} currency={data.event.currency} onBeer={(id) => setBuying(data.beers.find((beer) => beer.id === id) ?? null)} onHistory={() => goTo('history')} />}
           {data.event.marketEvent ? (
             <Card>
               <T weight={800}>{data.event.marketEvent.type === 'crash' ? 'Børscrash · −' : 'Prisboom · +'}{data.event.marketEvent.percent} %</T>
@@ -796,7 +830,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
           <Section title="Øl" action={<Button small icon="add" title="Nytt øl" onPress={() => setEditing('new')} />}>
             {beers.map((beer, index) => <View key={beer.id}>{index ? <Divider /> : null}<Row title={beer.name} subtitle={`${money(beer.current_price)} kr · ${beer.active ? 'aktiv' : 'skjult'}`} onPress={() => setEditing(beer)} /></View>)}
           </Section>
-          <OlborsAdminControls exchangeId={exchangeId} event={data.event} beers={data.beers} customers={data.customers} onRefresh={() => { void snapshot.refetch(); }} onDeleted={onDeleted} />
+          <OlborsAdminControls exchangeId={exchangeId} event={data.event} beers={beers} customers={data.customers} onRefresh={() => { void snapshot.refetch(); }} onDeleted={onDeleted} />
           <Card>
             <Button variant="secondary" icon="tv-outline" title="Åpne kiosk" onPress={() => void act(async () => {
               const { path } = await appApi.get<{ path: string }>(`/olbors/${exchangeId}/kiosk-link`);
@@ -822,7 +856,7 @@ function ExchangeView({ exchangeId, onTitle, onProfileEdit, onDeleted }: { excha
           <Purchases key={selectedMember.id} exchangeId={exchangeId} version={data.event.version} customerId={selectedMember.id} currency={data.event.currency} title="Kjøp" />
         </Sheet>
       ) : null}
-      {editing ? <BeerEditor exchangeId={exchangeId} beer={editing === 'new' ? null : editing} onClose={() => { setEditing(null); void snapshot.refetch(); }} /> : null}
+      {editing && data.isAdmin ? <BeerEditor key={editing === 'new' ? 'new' : editing.id} exchangeId={exchangeId} beer={editing === 'new' ? null : editing} onClose={() => { setEditing(null); void snapshot.refetch(); }} /> : null}
     </Screen>
   );
 }
@@ -833,8 +867,37 @@ export function OlborsScreen({ navigation, route }: Props) {
   const eventId = route.params?.eventId;
   const [title, setTitle] = useState('Ølbørs');
   useLayoutEffect(() => { navigation.setOptions({ title }); }, [navigation, title]);
-  if (!eventId) return <ExchangeList onOpen={(id) => navigation.push('Olbors', { eventId: id })} />;
-  return <ExchangeView exchangeId={eventId} onTitle={setTitle} onProfileEdit={() => navigation.navigate('ProfileEdit')} onDeleted={() => navigation.replace('Olbors', {})} />;
+  return (
+    <OlborsErrorBoundary key={eventId ? `exchange:${eventId}` : 'list'} onBack={() => {
+      if (eventId) navigation.replace('Olbors', {});
+      else navigation.goBack();
+    }}>
+      {!eventId ? <ExchangeList onOpen={(id) => navigation.push('Olbors', { eventId: id })} />
+        : <ExchangeView exchangeId={eventId} onTitle={setTitle} onProfileEdit={() => navigation.navigate('ProfileEdit')} onDeleted={() => navigation.replace('Olbors', {})} />}
+    </OlborsErrorBoundary>
+  );
+}
+
+class OlborsErrorBoundary extends Component<{ children: ReactNode; onBack: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Screen>
+        <ErrorBox message="Ølbørsen kunne ikke vises. Resten av appen er fortsatt tilgjengelig."
+          onRetry={() => {
+            void queryClient.invalidateQueries({ queryKey: qk.olborsEvents });
+            this.setState({ failed: false });
+          }} />
+        <Button title="Gå tilbake" variant="secondary" onPress={this.props.onBack} />
+      </Screen>
+    );
+  }
 }
 
 const styles = StyleSheet.create({

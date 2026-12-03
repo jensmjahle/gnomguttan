@@ -680,6 +680,53 @@ test("Ølbørs integration on standalone MongoDB", async (t) => {
       assert.deepEqual(regularQuote.adjustments, reopened.adjustments);
       assert.equal(regularQuote.total, reopened.total);
     });
+    await t.test("beer deletion is admin-only, stops offers and preserves purchases", async () => {
+      const event = (await request("POST", "", { name: "Remove beer test" })).body;
+      const eventPath = `/${event.id}`;
+      const buyer = (await request("POST", `${eventPath}/join`, {}, 2)).body;
+      assert.equal((await request("PUT", `${eventPath}/customers/${buyer.id}`, completeProfile, 2)).status, 200);
+      const beer = (await request("POST", `${eventPath}/beers`, { ...beerBody, name: "Ølet som slettes", cost_price: 1 })).body;
+      const beerPath = `${eventPath}/beers/${beer.id}`;
+      const read = async () => (await request("GET", eventPath)).body;
+      assert.equal((await request("PUT", eventPath, { status: "live" })).status, 200);
+      assert.equal((await request("DELETE", beerPath, undefined, 2)).status, 403);
+      assert.equal((await request("DELETE", `${eventPath}/beers/not-found`)).status, 404);
+      assert.equal((await read()).beers.find((b) => b.id === beer.id).active, true);
+      const order = { beerId: beer.id, qty: 1, volume_ml: 500 };
+      const oldQuote = (await request("POST", `${eventPath}/quote`, order, 2)).body;
+      const original = { ...order, quoteId: oldQuote.id, expectedPrice: oldQuote.expectedPrice, requestId: "before-delete" };
+      const receipt = await request("POST", `${eventPath}/purchases`, original, 2);
+      assert.equal(receipt.status, 200);
+      assert.equal((await request("POST", `${eventPath}/super-offer`, {})).status, 200);
+      assert.equal((await request("POST", `${beerPath}/promotion`, { percent: 10, purchaseCount: 2 })).status, 200);
+      const stale = (await request("POST", `${eventPath}/quote`, order, 2)).body;
+      assert.ok(stale.id);
+      const before = await read();
+
+      assert.deepEqual((await request("DELETE", beerPath)).body, { deleted: true });
+      const after = await read();
+      assert.ok(after.event.version > before.event.version);
+      assert.equal(after.event.superOffer, null);
+      const archived = after.beers.find((b) => b.id === beer.id);
+      assert.equal(archived.active, false);
+      assert.ok(archived.archived_at);
+      assert.equal(archived.promotion, undefined);
+      assert.equal((await request("PUT", beerPath, { active: true })).status, 404);
+      assert.equal((await request("POST", `${eventPath}/quote`, order, 2)).status, 400);
+      assert.equal((await request("POST", `${eventPath}/purchases`, { ...order, quoteId: stale.id, expectedPrice: stale.expectedPrice, requestId: "after-delete" }, 2)).status, 400);
+      const duplicate = await request("POST", `${eventPath}/purchases`, original, 2);
+      assert.equal(duplicate.status, 200);
+      assert.equal(duplicate.body.id, receipt.body.id);
+
+      const { body: history } = await request("GET", `${eventPath}/transactions?beerId=${beer.id}`);
+      assert.equal(history.total, 1);
+      assert.equal(history.items[0].beer_name, beer.name);
+      assert.equal(history.items[0].total_price, receipt.body.total_price);
+      assert.equal((await request("GET", `${beerPath}/stats`)).body.quantity, 1);
+      assert.ok((await request("GET", `${beerPath}/history`)).body.length > 0);
+      assert.equal((await request("DELETE", beerPath)).status, 200);
+      assert.equal((await read()).beers.find((b) => b.id === beer.id).archived_at, archived.archived_at);
+    });
     await t.test("admin promotions are scoped, live, revision-bound and consume accepted checkouts only", async () => {
       const event = (await request("POST", "", { name: "Admin promotion test" })).body;
       const eventPath = `/${event.id}`;

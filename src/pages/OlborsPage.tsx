@@ -59,6 +59,7 @@ type Beer = {
   ibu: number;
   position: number;
   active: boolean;
+  archived_at?: string;
   base_price: number;
   cost_price?: number;
   min_price: number;
@@ -278,7 +279,8 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
   const [checkoutError, setCheckoutError] = useState("");
   const [quoteNonce, setQuoteNonce] = useState(0);
   const [profileWarning, setProfileWarning] = useState<Customer | null>(null);
-  const marketBeers = (data?.beers ?? []).filter((beer) => beer.active || (!kiosk && data?.isAdmin));
+  const managedBeers = (data?.beers ?? []).filter((beer) => !beer.archived_at);
+  const marketBeers = managedBeers.filter((beer) => beer.active || (!kiosk && data?.isAdmin));
 
   const [beerStats, setBeerStats] = useState<BeerStats | null>(null);
   const latestTransactionId = data?.transactions[0]?.id;
@@ -955,7 +957,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                 {[["events", "Markedshendelser", "Børskrakk, boom og automatikk"], ["offers", "Supertilbud", "Tilbudspris og førstemann til mølla"], ["promotions", "Rabatt på et øl", "Tidsbegrenset eller for neste kjøp"], ["checkout", "Kurtasje og rabatter", "Personlige kjøpsregler"], ["pricing", "Prisalgoritme", "Kjøpstrykk og tapsvern"], ["beers", "Øl og lager", "Bilder, priser og serveringer"], ["roles", "Brukerroller", "Administratorer og deltakere"]].map(([id, label, description]) => <a key={id} href={`#ol-admin-${id}`}><strong>{label}</strong><small>{description}</small></a>)}
               </nav>
               {data.event.house && <HouseSummary house={data.event.house} />}
-              {data.event.offerSettings && <SuperOfferControls key={JSON.stringify(data.event.offerSettings)} settings={data.event.offerSettings} offer={data.event.superOffer ?? null} beers={data.beers} busy={busy}
+              {data.event.offerSettings && <SuperOfferControls key={JSON.stringify(data.event.offerSettings)} settings={data.event.offerSettings} offer={data.event.superOffer ?? null} beers={managedBeers} busy={busy}
                 onSave={async (offerSettings) => { if (!await action(() => appApi.put(`/olbors/${eventId}`, { offerSettings }))) throw new Error("Kunne ikke lagre supertilbud."); }}
                 onStart={async () => { if (!await action(() => appApi.post(`/olbors/${eventId}/super-offer`, {}))) throw new Error("Kunne ikke starte tilbud."); }}
                 onStop={async () => { if (!await action(() => appApi.delete(`/olbors/${eventId}/super-offer`))) throw new Error("Kunne ikke stoppe tilbud."); }} />}
@@ -975,7 +977,7 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
                   <button disabled={busy}>Lagre kjøpsgrense</button>
                 </form>
               </section>
-              <BeerPromotionControls beers={data.beers} live={data.event.status === "live"} busy={busy}
+              <BeerPromotionControls beers={managedBeers} live={data.event.status === "live"} busy={busy}
                 onStart={(id, request) => action(() => appApi.post(`/olbors/${eventId}/beers/${id}/promotion`, request))}
                 onStop={(id) => action(() => appApi.delete(`/olbors/${eventId}/beers/${id}/promotion`))} />
               {data.event.pricingSettings && data.event.house && <PricingControls
@@ -1050,7 +1052,8 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
               </section>
               <section id="ol-admin-beers" className="ol-card">
                 <h2>Administrer øl</h2>
-                {data.beers.map((beer) => (
+                {!managedBeers.length && <p>Ingen øl å administrere.</p>}
+                {managedBeers.map((beer) => (
                   <div className="ol-row" key={beer.id}>
                     <span>
                       {beer.name}{!beer.active && " · Inaktiv"}
@@ -1340,6 +1343,18 @@ function OlborsView({ kiosk = false }: { kiosk?: boolean }) {
             </label>
             <div className="ol-actions">
               <button disabled={busy}>Lagre øl</button>
+              {editing.id && data?.isAdmin && <button
+                type="button"
+                className="ol-delete-beer"
+                disabled={busy}
+                onClick={() => {
+                  if (!window.confirm(`Slette «${editing.name}» fra børsen? Ølet kan ikke kjøpes lenger. Tidligere kjøp og prishistorikk beholdes.`)) return;
+                  void action(async () => {
+                    await appApi.delete(`/olbors/${eventId}/beers/${editing.id}`);
+                    setEditing(null);
+                  });
+                }}
+              >Slett øl</button>}
               <button
                 type="button"
                 disabled={busy}
