@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { boundedJson, CACHE_CHAR_LIMIT, createBoundedCacheStorage, snapshotWithQueries } from '../src/data/cacheBudget.ts';
-import { OVERSIZED_RESPONSE, readJsonBody } from '../src/services/readJsonBody.ts';
+import { boundedJson, CACHE_CHAR_LIMIT, createBoundedCacheStorage, fitMatrixCache, snapshotWithQueries } from '../src/data/cacheBudget.ts';
+import { JsonBodyTooLargeError, readJsonBody } from '../src/services/readJsonBody.ts';
 
 test('an oversized cached value never reaches the persistence write', () => {
   let readPastOversizedValue = false;
@@ -47,6 +47,17 @@ test('upgrade bypasses an oversized legacy row and native writes stay bounded', 
   assert.deepEqual(writes, [['new-cache', '{"state":{"value":"room"}}']]);
 });
 
+test('one oversized Matrix timeline does not freeze the rest of the offline cache', () => {
+  const rooms = [{ name: 'Stories' }, { name: 'Gnomguttan' }];
+  const recent = [{ body: 'Hei!' }];
+  const cache = fitMatrixCache(rooms, [
+    ['!stories', [{ body: 'x'.repeat(CACHE_CHAR_LIMIT) }]],
+    ['!gnom', recent],
+  ]);
+  assert.deepEqual(cache, { rooms, timelines: { '!gnom': recent } });
+  assert.ok(boundedJson({ state: cache, version: 0 }));
+});
+
 test('streamed JSON preserves split UTF-8 characters and handles empty responses', async () => {
   const bytes = new TextEncoder().encode('{"name":"Ølbørs 🍺"}');
   const response = new Response(new ReadableStream({
@@ -65,7 +76,7 @@ test('the response limit is enforced on streamed bytes and cancels download', as
     pull(controller) { controller.enqueue(new Uint8Array(32)); },
     cancel() { cancelled = true; },
   }));
-  await assert.rejects(readJsonBody(response, 63), { message: OVERSIZED_RESPONSE });
+  await assert.rejects(readJsonBody(response, 63), JsonBodyTooLargeError);
   assert.equal(cancelled, true);
   assert.equal(response.body.locked, false);
 });

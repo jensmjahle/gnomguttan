@@ -1,5 +1,10 @@
 const MAX_JSON_BYTES = 24 * 1024 * 1024;
-export const OVERSIZED_RESPONSE = 'Serveren sendte for mye data. Prøv en mindre visning.';
+export class JsonBodyTooLargeError extends Error {
+  constructor() {
+    super('Serveren sendte for mye data til appen.');
+    this.name = 'JsonBodyTooLargeError';
+  }
+}
 
 // Stream to text rather than letting React Native materialize a whole
 // response as a Java byte array. Stop on actual bytes (not Content-Length,
@@ -18,7 +23,7 @@ export async function readJsonBody(response: Response, limit = MAX_JSON_BYTES) {
       size += value.byteLength;
       if (size > limit) {
         await reader.cancel().catch(() => {});
-        throw new Error(OVERSIZED_RESPONSE);
+        throw new JsonBodyTooLargeError();
       }
       // Expo's JS decoder uses temporary arrays proportional to the chunk.
       for (let offset = 0; offset < value.byteLength; offset += 64 * 1024) {

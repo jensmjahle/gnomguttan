@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createBoundedCacheStorage } from '@/data/cacheBudget';
+import { createBoundedCacheStorage, fitMatrixCache } from '@/data/cacheBudget';
 import * as SecureStore from '@/utils/secureStore';
 import type { EngineSession, RoomSummary, RoomTimeline, SyncStatus, VerificationView } from '@/matrix/protocol.generated';
 
@@ -79,13 +79,11 @@ export const useMatrixStore = create<MatrixState>()(
       // Only the most recent rooms and messages are kept on disk.
       partialize: (state) => {
         const recent = state.rooms.slice(0, KEEP_TIMELINES).map((room) => room.roomId);
-        return {
-          rooms: state.rooms,
-          timelines: Object.fromEntries(recent.filter((id) => state.timelines[id]).map((id) => {
-            const timeline = state.timelines[id];
-            return [id, { ...timeline, typing: [], items: timeline.items.filter((item) => item.status === 'sent').slice(-KEEP_ITEMS) }];
-          })),
-        };
+        const timelines = recent.filter((id) => state.timelines[id]).map((id): [string, RoomTimeline] => {
+          const timeline = state.timelines[id];
+          return [id, { ...timeline, typing: [], items: timeline.items.filter((item) => item.status === 'sent').slice(-KEEP_ITEMS) }];
+        });
+        return fitMatrixCache(state.rooms, timelines);
       },
     },
   ),

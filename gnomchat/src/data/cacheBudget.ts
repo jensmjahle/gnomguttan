@@ -5,6 +5,7 @@ export const CACHE_CHAR_LIMIT = 256 * 1024;
 // Stop before making a huge copy of an inline image, transcript, or response.
 // The final length check also covers JSON escaping and punctuation.
 export function boundedJson(value: unknown, limit = CACHE_CHAR_LIMIT): string | undefined {
+  if (limit < 1) return undefined;
   let remaining = limit;
   const overBudget = {};
   try {
@@ -45,6 +46,33 @@ export function removeLegacyCache(
 ) {
   // Never call getItem on the old key; it may already contain a giant row.
   void storage.removeItem(key).catch(() => {});
+}
+
+// Retain room summaries and as many recent timelines as will fit without one
+// oversized message preventing the rest of Matrix's offline cache from saving.
+export function fitMatrixCache<Room, Timeline>(
+  rooms: readonly Room[],
+  timelines: Array<readonly [string, Timeline]>,
+  limit = CACHE_CHAR_LIMIT,
+) {
+  const summary = { rooms: [] as Room[], timelines: {} as Record<string, Timeline> };
+  let remaining = limit - JSON.stringify({ state: summary, version: 0 }).length;
+  for (const room of rooms) {
+    const encoded = boundedJson(room, remaining - 1);
+    if (!encoded) continue;
+    summary.rooms.push(room);
+    remaining -= encoded.length + 1;
+    if (remaining < 2) break;
+  }
+  const fitted: Array<readonly [string, Timeline]> = [];
+  for (const entry of timelines) {
+    if (remaining < 2) break;
+    const encoded = boundedJson(entry, remaining);
+    if (!encoded) continue;
+    fitted.push(entry);
+    remaining -= encoded.length;
+  }
+  return { ...summary, timelines: Object.fromEntries(fitted) };
 }
 
 type CacheStorage = {
