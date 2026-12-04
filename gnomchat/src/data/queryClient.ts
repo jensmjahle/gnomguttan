@@ -3,7 +3,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { QueryClient, focusManager, onlineManager } from '@tanstack/react-query';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
+import { removeLegacyCache, snapshotWithQueries } from './cacheBudget';
 import { AppApiError } from '@/services/appApi';
+import { JsonBodyTooLargeError } from '@/services/readJsonBody';
 
 // Everything the app loads from /app-api goes through this client. Results are
 // kept on the device (AsyncStorage), so screens show the last known data
@@ -15,15 +17,26 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       gcTime: 7 * 24 * 60 * 60 * 1000,
       networkMode: 'offlineFirst',
-      retry: (count, error) => !(error instanceof AppApiError && error.status >= 400 && error.status < 500) && count < 2,
+      retry: (count, error) => count < 2
+        && !(error instanceof JsonBodyTooLargeError)
+        && !(error instanceof AppApiError && error.status >= 400 && error.status < 500),
     },
     mutations: { networkMode: 'online' },
   },
 });
 
+const legacyQueryKey = 'gnomchat-query-cache-v1';
+removeLegacyCache(AsyncStorage, legacyQueryKey);
+
 export const queryPersister = createAsyncStoragePersister({
   storage: AsyncStorage,
-  key: 'gnomchat-query-cache-v1',
+  key: 'gnomchat-query-cache-v2',
+  serialize: ({ timestamp, buster, clientState }) => {
+    // Queries are disposable; mutations are online-only and are not replayed.
+    const header = `{"timestamp":${timestamp},"buster":${JSON.stringify(buster)},"clientState":{"mutations":[],"queries":[`;
+    const footer = ']}}';
+    return header + snapshotWithQueries(header + footer, clientState.queries) + footer;
+  },
   throttleTime: 2000,
 });
 
