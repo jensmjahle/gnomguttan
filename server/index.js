@@ -36,6 +36,8 @@ import { createMatrixInfoBot } from './matrixInfoBot.js';
 import { matrixBotErrorCode } from './matrixBotTransport.js';
 import { createAuthService, isSessionToken, publicUser, registerAuthRoutes, registerPublicAuthRoutes } from './auth.js';
 import { createProfileService, profileEvents, registerAvatarRoutes, registerProfileRoutes } from './profiles.js';
+import { createQuizService, registerQuizEventRoutes, registerQuizRoutes } from './quiz.js';
+import { QUIZ_SEED_QUOTES } from './quizSeedQuotes.js';
 import { createVoceChatMediaService, registerVoceChatMediaFileRoutes, registerVoceChatMediaRoutes } from './vocechatMedia.js';
 
 const matrixInfoBot = createMatrixInfoBot({ getDatabase });
@@ -105,6 +107,7 @@ const profileService = createProfileService({
   vocechatHost,
   syncOlbors: async (uid) => syncOlborsProfile(await getDatabase(), uid),
 });
+const quizService = createQuizService({ getDatabase });
 
 // Legacy VoceChat tokens, cached briefly so each request doesn't call VoceChat.
 const authCache = new Map();
@@ -323,6 +326,7 @@ appApi.get('/comment-images/:id', serveStoredImage(COLLECTIONS.commentImages, 'p
 registerAlbumMediaRoutes(appApi, { resolveUser: resolveCurrentUser });
 registerVoceChatMediaFileRoutes(appApi, vocechatMedia, { resolveUser: resolveCurrentUser });
 registerAvatarRoutes(appApi, profileService, { resolveUser: resolveCurrentUser, getDatabase, exchangesCollection: EXCHANGES });
+registerQuizEventRoutes(appApi, quizService, { resolveUser: resolveCurrentUser });
 
 // Image uploads have their own validation; exchange images have no size cap.
 appApi.post('/olbors/:id/images', express.json({ limit: Infinity }));
@@ -333,6 +337,7 @@ appApi.use(authMiddleware);
 registerAuthRoutes(appApi, authService);
 registerVoceChatMediaRoutes(appApi, vocechatMedia);
 registerProfileRoutes(appApi, profileService);
+registerQuizRoutes(appApi, quizService);
 registerOlborsRoutes(appApi, { getDatabase });
 
 appApi.get('/me', (req, res) => {
@@ -1138,6 +1143,9 @@ async function main() {
     console.warn('[GitHub Webhook] GITHUB_WEBHOOK_SECRET is not set — webhook endpoint will refuse all requests in production.');
   }
   await ensureIndexes();
+  quizService.seedQuotes(QUIZ_SEED_QUOTES)
+    .then((added) => { if (added) console.log(`[Quiz] Added ${added} quiz quotes from the list.`); })
+    .catch((error) => console.error('[Quiz] Failed to add quiz quotes from the list', error));
   matrixInfoBot.start();
   await ensureOlborsIndexes(await getDatabase());
   stopOlborsMarketWorker = startOlborsMarketWorker({ getDatabase });

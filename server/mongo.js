@@ -35,6 +35,9 @@ export const COLLECTIONS = {
   vocechatMedia: 'vocechat_media',
   vocechatGroups: 'vocechat_groups',
   avatars: 'avatars',
+  quizPeople: 'quiz_people',
+  quizAliases: 'quiz_aliases',
+  quizQuotes: 'quiz_quotes',
 };
 
 export async function getDatabase() {
@@ -59,6 +62,10 @@ export async function ensureIndexes() {
     db.collection(COLLECTIONS.events).createIndex({ 'createdBy.uid': 1, status: 1, createdAt: -1 }),
     db.collection(COLLECTIONS.overheard).createIndex({ id: 1 }, { unique: true }),
     db.collection(COLLECTIONS.overheard).createIndex({ createdAt: -1 }),
+    db.collection(COLLECTIONS.quizPeople).createIndex({ uid: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.quizAliases).createIndex({ authorKey: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.quizQuotes).createIndex({ id: 1 }, { unique: true }),
+    db.collection(COLLECTIONS.quizQuotes).createIndex({ seedKey: 1 }, { unique: true, sparse: true }),
     db.collection(COLLECTIONS.feed).createIndex({ id: 1 }, { unique: true }),
     db.collection(COLLECTIONS.feed).createIndex({ createdAt: -1 }),
     db.collection(COLLECTIONS.feed).createIndex({ type: 1, 'payload.id': 1 }),
