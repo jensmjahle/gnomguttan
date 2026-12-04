@@ -19,7 +19,8 @@
     "test:feed": "node --test server/communityEventGuests.test.js server/comments.test.js server/notifications.test.js server/commentLifecycle.test.js server/feedRoutes.test.js server/push.test.js",
     "test:client": "vitest run",
     "test:auth": "node --test server/auth.test.js server/authRoutes.test.js server/vocechatMedia.test.js server/profiles.test.js",
-    "test": "vitest run && npm run test:feed && npm run test:auth && npm run test:olbors",
+    "test:quiz": "node --test server/quiz.test.js",
+    "test": "vitest run && npm run test:feed && npm run test:auth && npm run test:olbors && npm run test:quiz",
     "test:matrix-bot": "node --test server/matrixInfoBot.test.js server/matrixBotTransport.test.js server/matrixBotRoutes.test.js",
     "migrate:olbors": "node scripts/migrate-olbors.mjs",
     "simulate:olbors": "node scripts/simulate-olbors.mjs"

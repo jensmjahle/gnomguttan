@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { OverheardWidget } from '@/components/overheard/OverheardWidget';
 
@@ -47,13 +48,34 @@ export function SitaterPage() {
           </div>
         </div>
 
-        {/* Big refresh button pinned to the bottom */}
+        {/* Big refresh button pinned to the bottom, with the quiz beside it */}
         <div style={{
           flexShrink: 0,
           padding: '12px 20px 20px',
           display: 'flex',
           justifyContent: 'center',
+          gap: 10,
         }}>
+          <Link
+            to="/sitater/quiz"
+            aria-label="Hvem sa? quiz"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              height: 52,
+              padding: '0 20px',
+              borderRadius: 'var(--radius-lg)',
+              background: 'var(--bg-secondary)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border)',
+              fontSize: 15,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              textDecoration: 'none',
+            }}
+          >
+            Hvem sa?
+          </Link>
           <button
               onClick={() => { setComposerOpen(false); setRefreshTrigger(t => t + 1); }}
               aria-label="Hent nytt sitat"

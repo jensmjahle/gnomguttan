@@ -23,6 +23,9 @@ import { TournamentPage } from '@/pages/TournamentPage';
 import { PigsPage } from '@/pages/PigsPage';
 import { KrokodilPage } from '@/pages/KrokodilPage';
 import { SitaterPage } from '@/pages/SitaterPage';
+import { QuizPlayerPage } from '@/pages/QuizPlayerPage';
+import { QuizHostPage } from '@/pages/QuizHostPage';
+import { QuizSetupPage } from '@/pages/QuizSetupPage';
 import { DevPage } from '@/pages/DevPage';
 import { FeedPostPage } from '@/pages/FeedPostPage';
 import { lazy, Suspense } from 'react';
@@ -68,6 +71,9 @@ export function App() {
             <Route path="/profil" element={<ProfilePage />} />
             <Route path="/profil/:uid" element={<ProfilePage />} />
             <Route path="/sitater" element={<SitaterPage />} />
+            <Route path="/sitater/quiz" element={<QuizPlayerPage />} />
+            <Route path="/sitater/quiz/vert" element={<QuizHostPage />} />
+            <Route path="/sitater/quiz/oppsett" element={<QuizSetupPage />} />
             <Route path="/dev" element={<DevPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
