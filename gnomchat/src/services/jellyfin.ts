@@ -1,3 +1,5 @@
+import { fetchJsonResponse } from './jsonFetch';
+import { readJsonBody } from './readJsonBody';
 import { config } from '@/config';
 
 // Mirrors the website's src/services/jellyfin.ts, through the website's /jellyfin proxy.
@@ -158,16 +160,14 @@ function normalizeMovie(item: RawJellyfinItem): HubertCinemaMovie | null {
 }
 
 async function request<T>(path: string): Promise<T> {
-  const response = await fetch(proxyPath(path), {
-
-  });
+  const response = await fetchJsonResponse(proxyPath(path));
 
   if (!response.ok) {
-    const body = await response.text().catch(() => '');
+    const body = await readJsonBody(response).catch(() => '');
     throw new JellyfinApiError(response.status, body || `HTTP ${response.status}: ${path}`);
   }
 
-  const text = await response.text();
+  const text = await readJsonBody(response);
   return text ? (JSON.parse(text) as T) : (undefined as T);
 }
 

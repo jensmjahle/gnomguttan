@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { QueryClient, focusManager, onlineManager } from '@tanstack/react-query';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
+import { removeLegacyCache, snapshotWithQueries } from './cacheBudget';
 import { AppApiError } from '@/services/appApi';
 
 // Everything the app loads from /app-api goes through this client. Results are
@@ -21,9 +22,18 @@ export const queryClient = new QueryClient({
   },
 });
 
+const legacyQueryKey = 'gnomchat-query-cache-v1';
+removeLegacyCache(AsyncStorage, legacyQueryKey);
+
 export const queryPersister = createAsyncStoragePersister({
   storage: AsyncStorage,
-  key: 'gnomchat-query-cache-v1',
+  key: 'gnomchat-query-cache-v2',
+  serialize: ({ timestamp, buster, clientState }) => {
+    // Queries are disposable; mutations are online-only and are not replayed.
+    const header = `{"timestamp":${timestamp},"buster":${JSON.stringify(buster)},"clientState":{"mutations":[],"queries":[`;
+    const footer = ']}}';
+    return header + snapshotWithQueries(header + footer, clientState.queries) + footer;
+  },
   throttleTime: 2000,
 });
 

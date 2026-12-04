@@ -1,3 +1,5 @@
+import { fetchJsonResponse } from './jsonFetch';
+import { readJsonBody } from './readJsonBody';
 import { config } from '@/config';
 import { useAuthStore } from '@/store/authStore';
 
@@ -60,7 +62,7 @@ async function request<T>(path: string, init: AppApiRequestInit = {}): Promise<T
 
   let res: Response;
   try {
-    res = await fetch(appUrl(path), {
+    res = await fetchJsonResponse(appUrl(path), {
       ...requestInit,
       body: requestBody,
       headers: { ...(token ? { 'X-API-Key': token } : {}), ...requestHeaders },
@@ -70,7 +72,7 @@ async function request<T>(path: string, init: AppApiRequestInit = {}): Promise<T
   }
 
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
+    const text = await readJsonBody(res).catch(() => '');
     // The session expired or was revoked (e.g. "Logg ut alle andre enheter" on the website).
     if (!skipAuth && res.status === 401 && token && useAuthStore.getState().token === token) {
       useAuthStore.getState().clearAuth('Du ble logget ut. Logg inn igjen.');
@@ -78,7 +80,7 @@ async function request<T>(path: string, init: AppApiRequestInit = {}): Promise<T
     throw new AppApiError(res.status, errorMessage(text, res.status));
   }
 
-  const text = await res.text();
+  const text = await readJsonBody(res);
   return text ? (JSON.parse(text) as T) : (undefined as T);
 }
 
